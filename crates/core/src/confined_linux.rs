@@ -54,7 +54,8 @@ impl ConfinedRoot {
         )
         .map_err(map_error)?;
         let before = fstat(&pinned).map_err(map_error)?;
-        if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile || before.st_nlink != 1 {
+        if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile || before.st_nlink != 1
+        {
             return Err(ProviderError::Unsupported);
         }
         // The live O_PATH descriptor prevents inode substitution by a rename.
