@@ -1,0 +1,12 @@
+/target/
+.DS_Store
+.env
+.env.*
+*oauth*.json
+*credentials*.json
+*.sqlite*
+*.db
+*.pem
+*.p12
+*.key
+*.log

@@ -1,0 +1,4 @@
+# Threat model
+Assets: provider tokens, files, metadata, local manifests, temporary downloads, destination integrity and account permissions.
+
+Threats and release gates: OAuth callback injection (PKCE/state/redirect validation); token leakage (native vault, redaction, TLS); traversal and symlink/reparse races (handle-based confinement, platform tests); collisions (Unicode/case normalization, exclusive non-overwrite commit); partial corruption (streaming SHA-256, size and version checks); disk exhaustion (bounded cache, pause); malicious redirects and endpoints (official allowlists, TLS); dependency compromise (locked builds, auditing, pinned actions, signed artifacts); false cloud completion (separate local and remote evidence). Local planner does not provide a race-safe execution guarantee. Hardlinks, mount aliases and concurrent changes need explicit review. No real account secrets in CI.

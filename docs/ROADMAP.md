@@ -1,0 +1,51 @@
+# Roadmap
+Versions are sequencing, not dates. Every milestone needs tests and review; unchecked tasks are not implemented.
+
+## 0.1 Foundation
+- [ ] Publish docs, Apache-2.0 license, Rust workspace, read-only planner, CI; verify checks.
+- [ ] Enable branch protection, private reporting, secret scanning/push protection where available; establish dependency and release policy.
+
+## 0.2 Local migration engine
+- [ ] Provider contracts, stable object IDs, manifest and SQLite journal.
+- [ ] Streaming local copy, SHA-256, no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory.
+- [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
+- [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.
+
+## 0.3 Google Drive to iCloud MVP
+- [ ] BYO OAuth desktop client, PKCE, Keychain, revocation and scoped access.
+- [ ] Pagination, tree mapping, downloads, Docs/Sheets/Slides exports, empty folders, unsupported files and shortcuts.
+- [ ] SwiftUI connection, selection, preflight, progress and report; local versus remote completion.
+- [ ] Real synthetic-account end-to-end migration with no source writes.
+
+## 0.4 Reliability and reverse migration
+- [ ] Incremental changes, checkpoint reconciliation, resumable transfers, conflict policy, source/destination capability tests and CLI parity.
+- [ ] iCloud source and Google destination scopes independently reviewed.
+
+## 0.5 macOS beta
+- [ ] Shared drives, shared files, Google Takeout import; metadata limitations.
+- [ ] Google OAuth public policy review, signing/notarization, installer and Homebrew distribution.
+
+## 0.6 Mainstream providers
+- [ ] OneDrive personal/business, SharePoint, Dropbox; quotas, admin consent, contract and fault tests.
+
+## 0.7 Cross-platform
+- [ ] Box; Tauri Windows/Linux UI, native vaults, installer, accessibility; iCloud Windows feasibility.
+
+## 0.8 Object storage
+- [ ] AWS S3 and compatible R2/B2/Wasabi/Spaces/MinIO/IBM/Oracle; GCS and Azure Blob; multipart, generation/conditional writes, regions, encryption and egress estimates.
+
+## 0.9 Self-hosted and hardening
+- [ ] Nextcloud, ownCloud, WebDAV, SFTP, SMB/NFS; TLS/host-key validation.
+- [ ] SBOM, dependency audit, security review, signed artifacts, performance and recovery drills.
+
+## 1.0 Stable release
+- [ ] Tested support matrix, reproducible build guidance, signed downloads, website, migration receipts and opt-in incremental backup profiles. No destructive mirrors by default.
+
+## 1.x Extended providers
+- [ ] Evaluate Proton Drive, MEGA, pCloud, Sync.com, Tresorit, Internxt, Koofr, Icedrive, IDrive, Jottacloud, Yandex Disk, Baidu Netdisk, TeraBox, Zoho WorkDrive, Egnyte, HiDrive, kDrive and Filen independently using official APIs and terms.
+- [ ] Research isolated signed adapters only after credential isolation and security review.
+
+## 2.x Research
+- [ ] Mobile, photo libraries, Google Photos, iCloud Photos, Amazon Photos; platform limits and metadata fidelity.
+
+No provider marketed as supported until real-account and synthetic tests pass. See [provider matrix](PROVIDERS.md).

@@ -1,0 +1,2 @@
+# Release gates
+All required CI checks green on exact PR head; synthetic unit/integration/fault tests; threat review; no secrets; real-account test with expendable data before provider activation; documented scope, supported directions, failure modes and conversion losses; no cloud confirmation without evidence; signed distribution and policy approval before public release. No merge on failing or missing checks.

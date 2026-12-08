@@ -1,0 +1,66 @@
+#![forbid(unsafe_code)]
+
+pub mod planner;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferState {
+    Pending,
+    Transferring,
+    LocalVerified,
+    AwaitingRemoteConfirmation,
+    Confirmed,
+    Failed,
+}
+
+impl TransferState {
+    pub fn remote_confirmed(self) -> bool {
+        self == Self::Confirmed
+    }
+}
+
+/// Conservative portable segment validation, not filesystem confinement.
+pub fn portable_segment(name: &str) -> bool {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(*prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_verification_is_not_remote_confirmation() {
+        assert!(!TransferState::LocalVerified.remote_confirmed());
+        assert!(!TransferState::AwaitingRemoteConfirmation.remote_confirmed());
+        assert!(TransferState::Confirmed.remote_confirmed());
+    }
+
+    #[test]
+    fn rejects_nonportable_names() {
+        for name in ["", ".", "..", "a/b", "a\\b", "NUL.txt", "COM1", "LPT².log", "x.", "x "] {
+            assert!(!portable_segment(name));
+        }
+        assert!(portable_segment("résumé.pdf"));
+    }
+}
