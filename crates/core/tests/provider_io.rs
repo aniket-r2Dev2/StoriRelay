@@ -67,7 +67,12 @@ fn validates_pages_and_redacts_private_metadata() {
     };
     assert_eq!(page.validate(&request), Ok(()));
     let debug = format!("{page:?}");
-    for secret in ["account-a", "private-token", "private-name.pdf", "revision-1"] {
+    for secret in [
+        "account-a",
+        "private-token",
+        "private-name.pdf",
+        "revision-1",
+    ] {
         assert!(!debug.contains(secret));
     }
     let continued = ListRequest::new(parent, limit(1), Some(cursor)).unwrap();
@@ -226,6 +231,16 @@ fn synthetic_stream_handles_short_writes_without_claiming_cloud_completion() {
     }
     assert_eq!(output.commit(), Ok(CommitEvidence::LocalOnly));
     assert!(target.begin_create(&key("a", "root"), &name).is_err());
-    assert!(target.begin_create(&key("b", "root"), &name).unwrap().abort().is_ok());
-    assert!(source.open_read(&revision("b", "file"), &ReadKind::Binary).is_err());
+    assert!(
+        target
+            .begin_create(&key("b", "root"), &name)
+            .unwrap()
+            .abort()
+            .is_ok()
+    );
+    assert!(
+        source
+            .open_read(&revision("b", "file"), &ReadKind::Binary)
+            .is_err()
+    );
 }
