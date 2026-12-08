@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use storirelay_core::provider_io::{CommitEvidence, ProviderError, StagedWrite};
 use storirelay_core::transfer::{
-    BUFFER_SIZE, Failure, Sha256Digest, TransferError, TransferLimits, TransferReceipt, transfer_staged,
+    BUFFER_SIZE, Failure, Sha256Digest, TransferError, TransferLimits, TransferReceipt,
+    transfer_staged,
 };
 
 #[derive(Default, Debug)]
