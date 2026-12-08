@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use storirelay_core::provider_io::{CommitEvidence, ProviderError, StagedWrite};
 use storirelay_core::transfer::{
-    BUFFER_SIZE, Failure, TransferError, TransferLimits, TransferReceipt, transfer_staged,
+    BUFFER_SIZE, Failure, Sha256Digest, TransferError, TransferLimits, TransferReceipt, transfer_staged,
 };
 
 #[derive(Default, Debug)]
@@ -21,6 +21,11 @@ struct Faults {
     fail_abort: bool,
     fail_commit: bool,
     remote: bool,
+    corrupt_stage: bool,
+    truncate_stage: bool,
+    extend_stage: bool,
+    verification_unavailable: bool,
+    verification_read_error: bool,
 }
 
 struct Stage {
@@ -49,12 +54,35 @@ impl Write for Stage {
         if self.faults.fail_flush {
             Err(io::Error::other("synthetic private flush error"))
         } else {
+            let mut state = self.state.lock().unwrap();
+            if self.faults.corrupt_stage {
+                state.bytes[0] ^= 1;
+            }
+            if self.faults.truncate_stage {
+                state.bytes.pop();
+            }
+            if self.faults.extend_stage {
+                state.bytes.push(0);
+            }
             Ok(())
         }
     }
 }
 
 impl StagedWrite for Stage {
+    fn open_verification_read(&mut self) -> Result<Box<dyn Read + Send + '_>, ProviderError> {
+        if self.faults.verification_unavailable {
+            return Err(ProviderError::Unsupported);
+        }
+        if self.faults.verification_read_error {
+            return Ok(Box::new(FailingReader(true)));
+        }
+        // Read the actual synthetic stage, not the source buffer.
+        Ok(Box::new(Cursor::new(
+            self.state.lock().unwrap().bytes.clone(),
+        )))
+    }
+
     fn commit(self: Box<Self>) -> Result<CommitEvidence, ProviderError> {
         self.state.lock().unwrap().commits += 1;
         if self.faults.fail_commit {
@@ -93,6 +121,7 @@ fn limits(expected_bytes: Option<u64>, max_bytes: u64) -> TransferLimits {
     TransferLimits {
         expected_bytes,
         max_bytes,
+        expected_sha256: None,
     }
 }
 
@@ -145,6 +174,8 @@ fn streams_multiple_buffers_and_short_writes() {
         TransferReceipt {
             bytes: size as u64,
             expected_size_matched: true,
+            sha256: digest("da78b81b44b5d61d0dce67c6469330ef220fcef954991c56cc31524317f0a9ce"),
+            expected_checksum_matched: false,
             evidence: CommitEvidence::LocalOnly,
         }
     );
@@ -169,6 +200,11 @@ fn empty_and_unknown_size_are_distinct() {
         )
         .unwrap();
         assert_eq!(receipt.bytes, 0);
+        assert_eq!(
+            receipt.sha256,
+            digest("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert!(!receipt.expected_checksum_matched);
         assert_eq!(receipt.expected_size_matched, expected.is_some());
         assert_eq!(receipt.evidence, CommitEvidence::RemoteConfirmed);
         assert_eq!(state.lock().unwrap().commits, 1);
@@ -345,4 +381,124 @@ fn rejects_invalid_adapter_io_counts() {
         Err(failure(Failure::InvalidIoCount))
     );
     aborted(&state);
+}
+
+fn digest(hex: &str) -> Sha256Digest {
+    assert_eq!(hex.len(), 64);
+    let mut bytes = [0u8; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    Sha256Digest::from_bytes(bytes)
+}
+
+#[test]
+fn validates_trusted_source_checksum_and_redacts_digest() {
+    let expected = digest("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let (output, state) = stage(Faults::default());
+    let receipt = transfer_staged(
+        &mut Cursor::new(b"abc"),
+        output,
+        TransferLimits {
+            expected_sha256: Some(expected),
+            ..limits(Some(3), 3)
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(receipt.sha256, expected);
+    assert_eq!(receipt.sha256.as_bytes(), expected.as_bytes());
+    assert!(receipt.expected_checksum_matched);
+    assert!(format!("{receipt:?}").contains("Sha256Digest([redacted])"));
+    assert_eq!(state.lock().unwrap().commits, 1);
+}
+
+#[test]
+fn rejects_same_length_source_corruption_before_publication() {
+    let expected = digest("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let (output, state) = stage(Faults::default());
+    assert_eq!(
+        transfer_staged(
+            &mut Cursor::new(b"abd"),
+            output,
+            TransferLimits {
+                expected_sha256: Some(expected),
+                ..limits(Some(3), 3)
+            },
+            &AtomicBool::new(false),
+        ),
+        Err(failure(Failure::SourceChecksumMismatch))
+    );
+    aborted(&state);
+}
+
+#[test]
+fn rejects_stage_corruption_and_length_mismatch() {
+    for (faults, expected) in [
+        (
+            Faults {
+                corrupt_stage: true,
+                ..Faults::default()
+            },
+            Failure::StagedChecksumMismatch,
+        ),
+        (
+            Faults {
+                truncate_stage: true,
+                ..Faults::default()
+            },
+            Failure::StagedSizeMismatch,
+        ),
+        (
+            Faults {
+                extend_stage: true,
+                ..Faults::default()
+            },
+            Failure::StagedSizeMismatch,
+        ),
+    ] {
+        let (output, state) = stage(faults);
+        assert_eq!(
+            transfer_staged(
+                &mut Cursor::new(b"abc"),
+                output,
+                limits(Some(3), 3),
+                &AtomicBool::new(false),
+            ),
+            Err(failure(expected))
+        );
+        aborted(&state);
+    }
+}
+
+#[test]
+fn fails_closed_when_stage_cannot_be_verified() {
+    for (faults, expected) in [
+        (
+            Faults {
+                verification_unavailable: true,
+                ..Faults::default()
+            },
+            Failure::VerificationUnavailable(ProviderError::Unsupported),
+        ),
+        (
+            Faults {
+                verification_read_error: true,
+                ..Faults::default()
+            },
+            Failure::VerificationRead,
+        ),
+    ] {
+        let (output, state) = stage(faults);
+        assert_eq!(
+            transfer_staged(
+                &mut Cursor::new(b"abc"),
+                output,
+                limits(Some(3), 3),
+                &AtomicBool::new(false),
+            ),
+            Err(failure(expected))
+        );
+        aborted(&state);
+    }
 }
