@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Portable relative path validation and Linux handle-relative read-only file opens with adversarial filesystem tests.
 - Incremental SHA-256 and mandatory private-stage readback verification before publication; fail closed on corruption or unavailable verification.
 - Bounded staged streaming core, length checks, cancellation and explicit cleanup/commit failure handling.
 - Bounded read-only local filesystem metadata adapter with scoped snapshot pagination and filesystem integration tests.

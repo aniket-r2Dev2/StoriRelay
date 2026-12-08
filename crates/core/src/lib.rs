@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+pub mod confined_linux;
 pub mod local_discovery;
 pub mod planner;
 pub mod provider;
 pub mod provider_io;
+pub mod relative_path;
 pub mod transfer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
