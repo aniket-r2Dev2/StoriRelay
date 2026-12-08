@@ -5,7 +5,10 @@ use std::process::ExitCode;
 use storirelay_core::planner::plan_local;
 
 fn help() {
-    println!("StoriRelay {} (development preview)", env!("CARGO_PKG_VERSION"));
+    println!(
+        "StoriRelay {} (development preview)",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("Usage: storirelay plan <source-directory> <destination-directory>");
     println!("Read-only planning; no file copies or cloud authentication.");
 }
