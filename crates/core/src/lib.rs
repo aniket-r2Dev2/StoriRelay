@@ -58,7 +58,18 @@ mod tests {
 
     #[test]
     fn rejects_nonportable_names() {
-        for name in ["", ".", "..", "a/b", "a\\b", "NUL.txt", "COM1", "LPT².log", "x.", "x "] {
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "NUL.txt",
+            "COM1",
+            "LPT².log",
+            "x.",
+            "x ",
+        ] {
             assert!(!portable_segment(name));
         }
         assert!(portable_segment("résumé.pdf"));
