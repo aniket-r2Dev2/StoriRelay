@@ -195,8 +195,16 @@ pub enum CommitEvidence {
 
 /// Implementations must stage privately, never overwrite, and clean up
 /// uncommitted data on abort/drop where possible. Commit must verify any
-/// provider-specific evidence; it must not imply an independent hash check.
+/// provider-specific evidence; it must not imply post-publication hash verification.
 pub trait StagedWrite: Write + Send {
+    /// Open a fresh read of the actual flushed private stage, starting at byte zero.
+    /// Never return cached source bytes or a digest in place of staged bytes.
+    /// The stage must remain unchanged from readback through exclusive publication.
+    /// Unsupported adapters fail closed in the transfer executor.
+    fn open_verification_read(&mut self) -> Result<Box<dyn Read + Send + '_>, ProviderError> {
+        Err(ProviderError::Unsupported)
+    }
+
     fn commit(self: Box<Self>) -> Result<CommitEvidence, ProviderError>;
     fn abort(self: Box<Self>) -> Result<(), ProviderError>;
 }

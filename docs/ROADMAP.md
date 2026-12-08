@@ -11,8 +11,9 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Paginated provider discovery, pull-based source streams, staged destination contracts and synthetic contract tests.
 - [x] Concrete local metadata discovery adapter with bounded snapshots and scoped pagination for trusted directories.
 - [x] Provider-independent bounded staged byte streaming, exact-size and maximum-size checks, cooperative cancellation and failure cleanup tests.
+- [x] Incremental SHA-256 source hashing, optional expected checksum, mandatory staged readback verification and corruption fault tests.
 - [ ] Race-safe filesystem confinement and local source/destination streaming adapters, manifest and SQLite journal.
-- [ ] Streaming local copy, SHA-256, no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory.
+- [ ] Streaming local copy with no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory; post-publication destination verification.
 - [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.
 
