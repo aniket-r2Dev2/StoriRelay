@@ -135,7 +135,9 @@ impl Page {
         let mut seen = HashSet::new();
         for entry in &self.entries {
             let key = &entry.revision.key;
-            if key.provider != request.parent.provider || key == &request.parent || !seen.insert(key)
+            if key.provider != request.parent.provider
+                || key == &request.parent
+                || !seen.insert(key)
             {
                 return Err(ProviderError::InvalidResponse);
             }
