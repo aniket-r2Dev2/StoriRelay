@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bounded staged streaming core, length checks, cancellation and explicit cleanup/commit failure handling.
 - Bounded read-only local filesystem metadata adapter with scoped snapshot pagination and filesystem integration tests.
 - Paginated discovery, scoped cursors, redacted metadata and staged streaming I/O contracts with synthetic tests.
 - Provider capability negotiation, redacted scoped identities and conservative revision matching.
