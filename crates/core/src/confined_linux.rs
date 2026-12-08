@@ -15,7 +15,7 @@ pub struct ConfinedRoot {
 fn map_error(error: Errno) -> ProviderError {
     match error {
         Errno::NOENT => ProviderError::NotFound,
-        Errno::ACCES | Errno::PERM | Errno::LOOP | Errno::XDEV => ProviderError::Unauthorized,
+        Errno::ACCESS | Errno::PERM | Errno::LOOP | Errno::XDEV => ProviderError::Unauthorized,
         Errno::NOSYS | Errno::INVAL => ProviderError::Unsupported,
         Errno::AGAIN => ProviderError::Changed,
         _ => ProviderError::Io,
