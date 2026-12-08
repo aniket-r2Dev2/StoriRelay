@@ -1,6 +1,7 @@
 //! Linux-only confined read access to regular files under an authorized directory handle.
 //! Requires Linux 5.6+ openat2 and a trusted, mounted /proc filesystem.
 
+use crate::checked_source::CheckedSource;
 use crate::provider_io::ProviderError;
 use crate::relative_path::RelativeFilePath;
 use rustix::fs::{FileType, Mode, OFlags, ResolveFlags, fstat, open, openat2};
@@ -31,6 +32,11 @@ impl ConfinedRoot {
             return Err(ProviderError::InvalidRequest);
         }
         Ok(Self { directory })
+    }
+
+    /// Wrap the confined file with best-effort metadata change detection.
+    pub fn open_checked(&self, path: &RelativeFilePath) -> Result<CheckedSource, ProviderError> {
+        CheckedSource::new(self.open_read(path)?)
     }
 
     /// Resolve in one kernel operation beneath the root, refusing all symlinks

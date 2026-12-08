@@ -1,7 +1,11 @@
 #![forbid(unsafe_code)]
 
+#[cfg(any(target_os = "linux", windows))]
+pub mod checked_source;
 #[cfg(target_os = "linux")]
 pub mod confined_linux;
+#[cfg(windows)]
+pub mod confined_windows;
 pub mod local_discovery;
 pub mod planner;
 pub mod provider;
