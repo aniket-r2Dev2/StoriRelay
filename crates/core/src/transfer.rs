@@ -146,7 +146,10 @@ fn pump(
         return Err(Failure::SizeMismatch);
     }
     let digest = Sha256Digest::from_bytes(hasher.finalize().into());
-    if limits.expected_sha256.is_some_and(|expected| expected != digest) {
+    if limits
+        .expected_sha256
+        .is_some_and(|expected| expected != digest)
+    {
         return Err(Failure::SourceChecksumMismatch);
     }
     check_cancel(cancel)?;
