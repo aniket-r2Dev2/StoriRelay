@@ -161,7 +161,10 @@ fn windows_rejects_junction_to_outside_root() {
         .unwrap();
     assert!(result.status.success(), "junction fixture creation failed");
     let root = fixture.root();
-    assert!(root.open_checked(&relative(&["junction", "secret"])).is_err());
+    assert!(
+        root.open_checked(&relative(&["junction", "secret"]))
+            .is_err()
+    );
     drop(root);
     fs::remove_dir(&junction).unwrap();
     assert_eq!(fs::read(outside.0.join("secret")).unwrap(), b"secret");
