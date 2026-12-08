@@ -72,9 +72,7 @@ fn pump(
     loop {
         check_cancel(cancel)?;
         // Request at most one byte beyond the permitted length to detect overflow.
-        let wanted = (ceiling - bytes)
-            .saturating_add(1)
-            .min(BUFFER_SIZE as u64) as usize;
+        let wanted = (ceiling - bytes).saturating_add(1).min(BUFFER_SIZE as u64) as usize;
         let count = input
             .read(&mut buffer[..wanted])
             .map_err(|_| Failure::Read)?;
