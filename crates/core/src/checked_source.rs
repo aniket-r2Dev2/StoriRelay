@@ -10,9 +10,9 @@ use std::time::SystemTime;
 struct Fingerprint {
     len: u64,
     modified: SystemTime,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     changed: (i64, i64),
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     links: u64,
 }
 
@@ -21,18 +21,18 @@ fn fingerprint(file: &File) -> io::Result<Fingerprint> {
     if !meta.is_file() {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if meta.nlink() != 1 {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
     Ok(Fingerprint {
         len: meta.len(),
         modified: meta.modified()?,
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         changed: (meta.ctime(), meta.ctime_nsec()),
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         links: meta.nlink(),
     })
 }
