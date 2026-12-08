@@ -22,9 +22,9 @@ fn rejects_paths_that_are_not_portable_relative_components() {
     }
     let long = "a".repeat(256);
     assert!(RelativeFilePath::new(&[&long]).is_err());
-    assert!(RelativeFilePath::new(&vec!["a"; 129]).is_err());
+    assert!(RelativeFilePath::new(&["a"; 129]).is_err());
     let segment = "a".repeat(255);
-    assert!(RelativeFilePath::new(&vec![segment.as_str(); 17]).is_err());
+    assert!(RelativeFilePath::new(&[segment.as_str(); 17]).is_err());
 }
 
 #[test]
