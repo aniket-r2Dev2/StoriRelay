@@ -73,7 +73,10 @@ fn rejects_destination_conflict() {
         plan_local(&source, &destination),
         Err(PlanError::DestinationConflict)
     );
-    assert_eq!(fs::read(destination.join("file.txt")).unwrap(), b"destination");
+    assert_eq!(
+        fs::read(destination.join("file.txt")).unwrap(),
+        b"destination"
+    );
 }
 
 #[cfg(unix)]
