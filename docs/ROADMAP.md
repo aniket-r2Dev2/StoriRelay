@@ -9,7 +9,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 ## 0.2 Local migration engine
 - [x] Provider capability negotiation, scoped object IDs and known-revision comparisons.
 - [x] Paginated provider discovery, pull-based source streams, staged destination contracts and synthetic contract tests.
-- [ ] Concrete local adapter, safe filesystem confinement, manifest and SQLite journal.
+- [x] Concrete local metadata discovery adapter with bounded snapshots and scoped pagination for trusted directories.
+- [ ] Race-safe filesystem confinement and local source/destination streaming adapters, manifest and SQLite journal.
 - [ ] Streaming local copy, SHA-256, no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory.
 - [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.

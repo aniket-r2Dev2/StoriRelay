@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod local_discovery;
 pub mod planner;
 pub mod provider;
 pub mod provider_io;

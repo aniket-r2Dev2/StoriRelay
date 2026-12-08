@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bounded read-only local filesystem metadata adapter with scoped snapshot pagination and filesystem integration tests.
 - Paginated discovery, scoped cursors, redacted metadata and staged streaming I/O contracts with synthetic tests.
 - Provider capability negotiation, redacted scoped identities and conservative revision matching.
 - Project policies, roadmap, Rust workspace and read-only local inventory planner.
