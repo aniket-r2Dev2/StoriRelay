@@ -3,11 +3,13 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 
 ## 0.1 Foundation
 - [x] Publish docs, Apache-2.0 license, Rust workspace, read-only planner, CI; verify checks.
-- [ ] Enable branch protection, private reporting, secret scanning/push protection where available; establish dependency and release policy.
+- [x] Protect main with squash-only pull requests, one approving review, required cross-platform CI, and automatic branch cleanup.
+- [ ] Verify private reporting, secret scanning/push protection where available; establish dependency and release policy.
 
 ## 0.2 Local migration engine
 - [x] Provider capability negotiation, scoped object IDs and known-revision comparisons.
-- [ ] Provider discovery and streaming I/O contracts, concrete local adapter, manifest and SQLite journal.
+- [x] Paginated provider discovery, pull-based source streams, staged destination contracts and synthetic contract tests.
+- [ ] Concrete local adapter, safe filesystem confinement, manifest and SQLite journal.
 - [ ] Streaming local copy, SHA-256, no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory.
 - [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.

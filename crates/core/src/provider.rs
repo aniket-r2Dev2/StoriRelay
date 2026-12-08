@@ -14,6 +14,11 @@ impl OpaqueId {
         }
         Ok(Self(value))
     }
+
+    /// Adapter access to the raw identifier. Never log or expose it in diagnostics.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Debug for OpaqueId {
@@ -59,7 +64,7 @@ pub struct Capabilities {
     pub remote_confirmation: bool,
 }
 
-/// Common metadata contract. Transfer and discovery I/O are later milestones.
+/// Common metadata contract. I/O extensions live in provider_io.
 pub trait Provider {
     fn instance_id(&self) -> &ProviderInstanceId;
     fn capabilities(&self) -> Capabilities;
