@@ -114,6 +114,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "sha2",
+ "storirelay-windows-fs",
 ]
 
 [[package]]
@@ -121,6 +122,13 @@ name = "storirelay"
 version = "0.1.0"
 dependencies = [
  "storirelay-core",
+]
+
+[[package]]
+name = "storirelay-windows-fs"
+version = "0.1.0"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]

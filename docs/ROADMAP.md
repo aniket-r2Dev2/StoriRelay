@@ -13,7 +13,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Provider-independent bounded staged byte streaming, exact-size and maximum-size checks, cooperative cancellation and failure cleanup tests.
 - [x] Incremental SHA-256 source hashing, optional expected checksum, mandatory staged readback verification and corruption fault tests.
 - [x] Portable relative path validation and Linux handle-relative source opens using openat2, with adversarial filesystem tests.
-- [ ] macOS and Windows handle-relative confinement, source revision validation, concrete source/destination streaming adapters, manifest and SQLite journal.
+- [x] Windows handle-relative read primitive with reparse-point rejection and write/delete sharing restrictions; Linux and Windows best-effort source change detection.
+- [ ] macOS handle-relative confinement, durable source revision validation, concrete source/destination streaming adapters, manifest and SQLite journal.
 - [ ] Streaming local copy with no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory; post-publication destination verification.
 - [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.
