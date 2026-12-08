@@ -2,7 +2,9 @@
 //! Requires a trusted /proc mount and an already authorized directory handle.
 
 use crate::provider::{Capabilities, ObjectKey, Provider, ProviderInstanceId};
-use crate::provider_io::{CommitEvidence, Destination, DestinationName, ProviderError, StagedWrite};
+use crate::provider_io::{
+    CommitEvidence, Destination, DestinationName, ProviderError, StagedWrite,
+};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, fstat, linkat, openat};
 use rustix::io::Errno;
 use std::fs::File;
@@ -120,7 +122,9 @@ impl Write for LinuxStage {
 
 impl StagedWrite for LinuxStage {
     fn open_verification_read(&mut self) -> Result<Box<dyn Read + Send + '_>, ProviderError> {
-        self.file.seek(SeekFrom::Start(0)).map_err(|_| ProviderError::Io)?;
+        self.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|_| ProviderError::Io)?;
         self.sealed = true;
         Ok(Box::new(&mut self.file))
     }
