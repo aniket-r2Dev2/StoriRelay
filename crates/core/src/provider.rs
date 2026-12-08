@@ -45,9 +45,7 @@ pub struct ObjectRevision {
 
 impl ObjectRevision {
     pub fn same_known_revision(&self, other: &Self) -> bool {
-        self.key == other.key
-            && self.version.is_some()
-            && self.version == other.version
+        self.key == other.key && self.version.is_some() && self.version == other.version
     }
 }
 
