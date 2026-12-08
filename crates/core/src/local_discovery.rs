@@ -174,7 +174,9 @@ impl Discovery for LocalDiscovery {
                 offset
             }
         };
-        let end = start.saturating_add(request.limit().get()).min(entries.len());
+        let end = start
+            .saturating_add(request.limit().get())
+            .min(entries.len());
         let next = if end < entries.len() {
             Some(Cursor::new(request.parent().clone(), id(end.to_string())?))
         } else {
