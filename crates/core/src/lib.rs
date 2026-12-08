@@ -6,6 +6,8 @@ pub mod checked_source;
 pub mod confined_linux;
 #[cfg(windows)]
 pub mod confined_windows;
+#[cfg(target_os = "linux")]
+pub mod destination_linux;
 pub mod local_discovery;
 pub mod planner;
 pub mod provider;
