@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod planner;
+pub mod provider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferState {
