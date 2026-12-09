@@ -10,7 +10,7 @@ use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     FILE_CREATE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_INFORMATION, FILE_NON_DIRECTORY_FILE,
-    FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, FileDispositionInformation,
+    FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, FileDispositionInformation,
     FileRenameInformation, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{HANDLE, UNICODE_STRING};
@@ -270,6 +270,21 @@ struct RenameBuffer {
     filename_length: u32,
     filename: [u16; 255],
 }
+
+const _: () = {
+    assert!(
+        std::mem::offset_of!(RenameBuffer, root_directory)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, RootDirectory)
+    );
+    assert!(
+        std::mem::offset_of!(RenameBuffer, filename_length)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileNameLength)
+    );
+    assert!(
+        std::mem::offset_of!(RenameBuffer, filename)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName)
+    );
+};
 
 /// Rename the actual opened stage relative to the authorized target handle.
 /// ReplaceIfExists is false; never retry with replacement or a path fallback.
