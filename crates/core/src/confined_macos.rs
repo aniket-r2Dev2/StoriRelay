@@ -75,6 +75,8 @@ impl ConfinedRoot {
         {
             return Err(ProviderError::Unsupported);
         }
+        // Darwin rejects O_NOFOLLOW together with O_NOFOLLOW_ANY.
+        // The latter already rejects symlinks in every component.
         let fd = openat(
             &self.directory,
             path.as_path(),
@@ -82,7 +84,6 @@ impl ConfinedRoot {
                 | OFlags::CLOEXEC
                 | OFlags::NONBLOCK
                 | OFlags::NOCTTY
-                | OFlags::NOFOLLOW
                 | BENEATH
                 | NO_SYMLINKS,
             Mode::empty(),
