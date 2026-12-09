@@ -14,7 +14,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Incremental SHA-256 source hashing, optional expected checksum, mandatory staged readback verification and corruption fault tests.
 - [x] Portable relative path validation and Linux handle-relative source opens using openat2, with adversarial filesystem tests.
 - [x] Windows handle-relative read primitive with reparse-point rejection and write/delete sharing restrictions; Linux and Windows best-effort source change detection.
-- [ ] macOS handle-relative confinement, durable source revision validation, concrete source/destination streaming adapters, manifest and SQLite journal.
+- [x] macOS 15.4+ handle-relative source-read primitive with native beneath-root and no-symlink resolution and shared checked reader tests.
+- [ ] Review macOS special-file races and mount semantics, durable source revision validation, concrete source/destination streaming adapters, manifest and SQLite journal.
 - [ ] Streaming local copy with no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory; post-publication destination verification.
 - [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.

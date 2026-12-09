@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "linux", windows))]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_os = "linux")]
 use storirelay_core::confined_linux::ConfinedRoot;
+#[cfg(target_os = "macos")]
+use storirelay_core::confined_macos::ConfinedRoot;
 #[cfg(windows)]
 use storirelay_core::confined_windows::ConfinedRoot;
 use storirelay_core::relative_path::RelativeFilePath;
@@ -41,7 +43,7 @@ impl Drop for Fixture {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn open_directory(path: &Path) -> File {
     File::open(path).unwrap()
 }
@@ -101,7 +103,7 @@ fn checks_empty_files_and_repeated_eof() {
     assert_eq!(input.read(&mut data).unwrap(), 0);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn detects_size_changes_and_fails_closed_after_error() {
     let fixture = Fixture::new();
@@ -117,7 +119,7 @@ fn detects_size_changes_and_fails_closed_after_error() {
     assert!(input.read(&mut data).is_err());
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn detects_new_hardlink_after_open() {
     let fixture = Fixture::new();
@@ -168,4 +170,49 @@ fn windows_rejects_junction_to_outside_root() {
     drop(root);
     fs::remove_dir(&junction).unwrap();
     assert_eq!(fs::read(outside.0.join("secret")).unwrap(), b"secret");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_rejects_symlinks_in_all_components() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let outside = Fixture::new();
+    fs::write(outside.0.join("secret"), b"outside").unwrap();
+    fs::write(fixture.0.join("file"), b"inside").unwrap();
+    symlink(&outside.0, fixture.0.join("link")).unwrap();
+    symlink("file", fixture.0.join("internal")).unwrap();
+    symlink(outside.0.join("secret"), fixture.0.join("external")).unwrap();
+    let root = fixture.root();
+    for parts in [vec!["link", "secret"], vec!["internal"], vec!["external"]] {
+        assert!(root.open_checked(&relative(&parts)).is_err());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_root_handle_is_not_redirected_by_path_replacement() {
+    let fixture = Fixture::new();
+    let original = fixture.0.join("root");
+    let moved = fixture.0.join("moved");
+    fs::create_dir(&original).unwrap();
+    fs::write(original.join("file"), b"original").unwrap();
+    let root = ConfinedRoot::from_directory(File::open(&original).unwrap()).unwrap();
+    fs::rename(&original, &moved).unwrap();
+    fs::create_dir(&original).unwrap();
+    fs::write(original.join("file"), b"replacement").unwrap();
+    let mut input = root.open_checked(&relative(&["file"])).unwrap();
+    let mut data = Vec::new();
+    input.read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"original");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_rejects_observed_special_files() {
+    use std::os::unix::net::UnixListener;
+    let fixture = Fixture::new();
+    let _socket = UnixListener::bind(fixture.0.join("socket")).unwrap();
+    let root = fixture.root();
+    assert!(root.open_checked(&relative(&["socket"])).is_err());
 }
