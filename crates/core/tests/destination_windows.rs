@@ -206,7 +206,6 @@ fn rejects_wrong_scope_and_same_directory() {
         )
         .is_err()
     );
-
 }
 
 #[test]
