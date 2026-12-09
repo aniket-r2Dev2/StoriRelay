@@ -242,7 +242,7 @@ pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
 
 /// Mark the opened stage for deletion on close. No path lookup is involved.
 pub fn delete_stage(file: &File) -> io::Result<()> {
-    let info = FILE_DISPOSITION_INFORMATION { DeleteFile: 1 };
+    let info = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
     let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
     // SAFETY: the handle is live and both buffers are valid for the call.
     let status = unsafe {
