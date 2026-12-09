@@ -14,6 +14,8 @@ pub mod destination_linux;
 pub mod destination_macos;
 #[cfg(windows)]
 pub mod destination_windows;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod local_copy;
 pub mod local_discovery;
 pub mod planner;
 pub mod provider;
