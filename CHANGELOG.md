@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- macOS private-directory destination staging and exclusive publication primitive.
 - macOS native handle-relative source-read primitive and shared Unix metadata-change detection tests.
 - Linux private unnamed destination staging, exclusive no-overwrite publication, and real filesystem transfer tests.
 - Windows native confined source opens and Linux/Windows checked readers with filesystem integration tests.

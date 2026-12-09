@@ -21,7 +21,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.
 
 - [x] Linux unnamed private destination staging, atomic exclusive publication and failure-cleanup tests.
-- [ ] macOS and Windows secure destination staging and publication.
+- [x] macOS same-filesystem private-directory staging and exclusive publication primitive for trusted local filesystems.
+- [ ] Windows secure destination staging and publication; macOS private-directory provisioning, ACL validation and crash cleanup.
 
 ## 0.3 Google Drive to iCloud MVP
 - [ ] BYO OAuth desktop client, PKCE, Keychain, revocation and scoped access.
