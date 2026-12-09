@@ -70,7 +70,12 @@ impl Fixture {
 
     fn assert_no_stage(&self) {
         #[cfg(any(target_os = "macos", windows))]
-        assert!(fs::read_dir(self.0.join("private")).unwrap().next().is_none());
+        assert!(
+            fs::read_dir(self.0.join("private"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
         #[cfg(target_os = "linux")]
         assert!(self.0.is_dir());
     }
@@ -124,11 +129,7 @@ fn preflight_rejects_aliases_collisions_and_budget_overflow() {
         );
     }
     assert_eq!(
-        CopyBatch::new(
-            vec![item(&["a"], "A.txt", 1), item(&["b"], "a.TXT", 1)],
-            2
-        )
-        .unwrap_err(),
+        CopyBatch::new(vec![item(&["a"], "A.txt", 1), item(&["b"], "a.TXT", 1)], 2).unwrap_err(),
         PlanError::DestinationCollision { index: 1 }
     );
     assert_eq!(
@@ -167,13 +168,27 @@ fn copies_nested_and_empty_files_with_verified_receipts() {
     .unwrap();
     assert_eq!(batch.total_bytes(), data.len() as u64);
     assert_eq!(batch.len(), 2);
-    let report = execute_batch(&source, &destination, &key("a"), &batch, &AtomicBool::new(false));
+    let report = execute_batch(
+        &source,
+        &destination,
+        &key("a"),
+        &batch,
+        &AtomicBool::new(false),
+    );
     assert_eq!(report.stopped, None);
     assert_eq!(report.completed.len(), 2);
     assert_eq!(report.completed_bytes, data.len() as u64);
-    assert!(report.completed.iter().all(|r| r.evidence == CommitEvidence::LocalOnly));
+    assert!(
+        report
+            .completed
+            .iter()
+            .all(|r| r.evidence == CommitEvidence::LocalOnly)
+    );
     assert_eq!(fs::read(fixture.target("copy")).unwrap(), data);
-    assert_eq!(fs::read(fixture.0.join("source").join("nested/file")).unwrap(), data);
+    assert_eq!(
+        fs::read(fixture.0.join("source").join("nested/file")).unwrap(),
+        data
+    );
     assert_eq!(fs::metadata(fixture.target("empty")).unwrap().len(), 0);
     fixture.assert_no_stage();
 }
@@ -191,7 +206,13 @@ fn stops_after_conflict_without_rollback_or_retry() {
         9,
     )
     .unwrap();
-    let report = execute_batch(&source, &destination, &key("a"), &batch, &AtomicBool::new(false));
+    let report = execute_batch(
+        &source,
+        &destination,
+        &key("a"),
+        &batch,
+        &AtomicBool::new(false),
+    );
     assert_eq!(report.completed.len(), 1);
     assert_eq!(report.completed_bytes, 3);
     assert_eq!(
@@ -215,7 +236,13 @@ fn refuses_changed_size_or_checksum_before_publication() {
     let cancel = AtomicBool::new(false);
     let batch = CopyBatch::new(vec![item(&["file"], "size", 4)], 4).unwrap();
     let report = execute_batch(&source, &destination, &key("a"), &batch, &cancel);
-    assert_eq!(report.stopped, Some(Stopped { index: 0, failure: CopyFailure::SourceSizeChanged }));
+    assert_eq!(
+        report.stopped,
+        Some(Stopped {
+            index: 0,
+            failure: CopyFailure::SourceSizeChanged
+        })
+    );
     let mut mapping = item(&["file"], "digest", 3);
     mapping.expected_sha256 = Some(Sha256Digest::from_bytes([0; 32]));
     let batch = CopyBatch::new(vec![mapping], 3).unwrap();
@@ -231,7 +258,12 @@ fn refuses_changed_size_or_checksum_before_publication() {
         })
     );
     assert!(report.completed.is_empty());
-    assert!(fs::read_dir(fixture.0.join("target")).unwrap().next().is_none());
+    assert!(
+        fs::read_dir(fixture.0.join("target"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
     fixture.assert_no_stage();
 }
 
@@ -241,13 +273,49 @@ fn cancellation_wrong_scope_and_missing_source_do_not_publish() {
     let (source, destination) = fixture.adapters();
     fixture.source("file", b"abc");
     let batch = CopyBatch::new(vec![item(&["file"], "copy", 3)], 3).unwrap();
-    let report = execute_batch(&source, &destination, &key("a"), &batch, &AtomicBool::new(true));
-    assert_eq!(report.stopped, Some(Stopped { index: 0, failure: CopyFailure::Cancelled }));
-    let report = execute_batch(&source, &destination, &key("b"), &batch, &AtomicBool::new(false));
-    assert_eq!(report.stopped, Some(Stopped { index: 0, failure: CopyFailure::Destination(ProviderError::Unauthorized) }));
+    let report = execute_batch(
+        &source,
+        &destination,
+        &key("a"),
+        &batch,
+        &AtomicBool::new(true),
+    );
+    assert_eq!(
+        report.stopped,
+        Some(Stopped {
+            index: 0,
+            failure: CopyFailure::Cancelled
+        })
+    );
+    let report = execute_batch(
+        &source,
+        &destination,
+        &key("b"),
+        &batch,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(
+        report.stopped,
+        Some(Stopped {
+            index: 0,
+            failure: CopyFailure::Destination(ProviderError::Unauthorized)
+        })
+    );
     let batch = CopyBatch::new(vec![item(&["missing"], "copy", 0)], 0).unwrap();
-    let report = execute_batch(&source, &destination, &key("a"), &batch, &AtomicBool::new(false));
-    assert_eq!(report.stopped, Some(Stopped { index: 0, failure: CopyFailure::Source(ProviderError::NotFound) }));
+    let report = execute_batch(
+        &source,
+        &destination,
+        &key("a"),
+        &batch,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(
+        report.stopped,
+        Some(Stopped {
+            index: 0,
+            failure: CopyFailure::Source(ProviderError::NotFound)
+        })
+    );
     assert!(!fixture.target("copy").exists());
     fixture.assert_no_stage();
 }
@@ -258,7 +326,13 @@ fn empty_batch_is_a_noop() {
     let (source, destination) = fixture.adapters();
     let batch = CopyBatch::new(vec![], 0).unwrap();
     assert!(batch.is_empty());
-    let report = execute_batch(&source, &destination, &key("a"), &batch, &AtomicBool::new(false));
+    let report = execute_batch(
+        &source,
+        &destination,
+        &key("a"),
+        &batch,
+        &AtomicBool::new(false),
+    );
     assert_eq!(report.stopped, None);
     assert!(report.completed.is_empty());
     assert_eq!(report.completed_bytes, 0);

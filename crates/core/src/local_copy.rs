@@ -4,7 +4,9 @@
 use crate::provider::ObjectKey;
 use crate::provider_io::{Destination, DestinationName, ProviderError};
 use crate::relative_path::RelativeFilePath;
-use crate::transfer::{Sha256Digest, TransferError, TransferLimits, TransferReceipt, transfer_staged};
+use crate::transfer::{
+    Sha256Digest, TransferError, TransferLimits, TransferReceipt, transfer_staged,
+};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -122,7 +124,9 @@ fn copy_one(
     if cancel.load(Ordering::Acquire) {
         return Err(CopyFailure::Cancelled);
     }
-    let mut input = source.open_checked(&item.source).map_err(CopyFailure::Source)?;
+    let mut input = source
+        .open_checked(&item.source)
+        .map_err(CopyFailure::Source)?;
     if input.expected_bytes() != item.expected_bytes {
         return Err(CopyFailure::SourceSizeChanged);
     }
