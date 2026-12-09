@@ -1,4 +1,4 @@
-//! Narrow Windows native filesystem boundary. No writes or ambient path opens.
+//! Narrow Windows native filesystem boundary. Handle-relative filesystem operations; no ambient path opens.
 #![deny(unsafe_op_in_unsafe_fn)]
 #![cfg(windows)]
 
@@ -9,14 +9,15 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::{null, null_mut};
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-    FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    FILE_CREATE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_INFORMATION, FILE_NON_DIRECTORY_FILE,
+    FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT,
+    FileDispositionInformation, FileRenameInformation, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{HANDLE, UNICODE_STRING};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ, FILE_TYPE_DISK,
-    GetFileInformationByHandle, GetFileType, SYNCHRONIZE,
+    FILE_WRITE_DATA, GetFileInformationByHandle, GetFileType, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -159,4 +160,170 @@ pub fn open_read(root: &File, parts: &[&str]) -> io::Result<File> {
         directories.push(child);
     }
     Err(invalid())
+}
+
+fn status_error(status: i32) -> io::Error {
+    match status as u32 {
+        0xc0000034 | 0xc000003a => io::Error::from(io::ErrorKind::NotFound),
+        0xc0000035 => io::Error::from(io::ErrorKind::AlreadyExists),
+        0xc0000043 => io::Error::from(io::ErrorKind::WouldBlock),
+        _ => denied(),
+    }
+}
+
+/// The caller must authorize both directory handles and establish a private
+/// ACL on staging. These checks are identity checks, not ACL validation.
+pub fn validate_destination(root: &File, staging: &File) -> io::Result<()> {
+    let root = checked_info(root, true)?;
+    let staging = checked_info(staging, true)?;
+    if root.dwVolumeSerialNumber != staging.dwVolumeSerialNumber
+        || (root.nFileIndexHigh, root.nFileIndexLow)
+            == (staging.nFileIndexHigh, staging.nFileIndexLow)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Create an exclusive stage with no sharing, inheriting the private
+/// directory's security descriptor. There is no truncate/overwrite fallback.
+pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
+    let parent = checked_info(staging, true)?;
+    if !valid_component(name) {
+        return Err(invalid());
+    }
+    let mut wide: Vec<u16> = name.encode_utf16().collect();
+    let length = u16::try_from(wide.len() * 2).map_err(|_| invalid())?;
+    let mut unicode = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: staging.as_raw_handle(),
+        ObjectName: &mut unicode,
+        Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        SecurityDescriptor: null_mut(),
+        SecurityQualityOfService: null_mut(),
+    };
+    let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
+    let mut handle: HANDLE = null_mut();
+    // SAFETY: all input and output buffers are live for the synchronous call.
+    // FILE_CREATE creates a new file only; success transfers handle ownership.
+    let status = unsafe {
+        NtCreateFile(
+            &mut handle,
+            FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
+            &attributes,
+            status_block.as_mut_ptr(),
+            null(),
+            0,
+            0,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            null(),
+            0,
+        )
+    };
+    if status != 0 || handle.is_null() {
+        return Err(status_error(status));
+    }
+    // SAFETY: successful synchronous creation returned an owned handle.
+    let file = unsafe { File::from_raw_handle(handle) };
+    match checked_info(&file, false) {
+        Ok(value) if value.dwVolumeSerialNumber == parent.dwVolumeSerialNumber => Ok(file),
+        _ => {
+            delete_stage(&file)?;
+            Err(denied())
+        }
+    }
+}
+
+/// Mark the opened stage for deletion on close. No path lookup is involved.
+pub fn delete_stage(file: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
+    let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
+    // SAFETY: the handle is live and both buffers are valid for the call.
+    let status = unsafe {
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            status_block.as_mut_ptr(),
+            (&info as *const FILE_DISPOSITION_INFORMATION).cast(),
+            size_of::<FILE_DISPOSITION_INFORMATION>() as u32,
+            FileDispositionInformation,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(status_error(status))
+    }
+}
+
+// FILE_RENAME_INFORMATION has a variable UTF-16 tail. This fixed-capacity
+// representation uses the documented C layout and a bounded one-component name.
+#[repr(C)]
+struct RenameBuffer {
+    replace_if_exists: u32,
+    root_directory: HANDLE,
+    filename_length: u32,
+    filename: [u16; 255],
+}
+
+const _: () = {
+    assert!(
+        std::mem::offset_of!(RenameBuffer, root_directory)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, RootDirectory)
+    );
+    assert!(
+        std::mem::offset_of!(RenameBuffer, filename_length)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileNameLength)
+    );
+    assert!(
+        std::mem::offset_of!(RenameBuffer, filename)
+            == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName)
+    );
+};
+
+/// Rename the actual opened stage relative to the authorized target handle.
+/// ReplaceIfExists is false; never retry with replacement or a path fallback.
+/// The stage must remain private until publication.
+pub fn publish_stage(file: &File, root: &File, name: &str) -> io::Result<()> {
+    if !valid_component(name) {
+        return Err(invalid());
+    }
+    let source = checked_info(file, false)?;
+    let target = checked_info(root, true)?;
+    if source.dwVolumeSerialNumber != target.dwVolumeSerialNumber {
+        return Err(invalid());
+    }
+    let wide: Vec<u16> = name.encode_utf16().collect();
+    if wide.len() > 255 {
+        return Err(invalid());
+    }
+    let mut buffer = RenameBuffer {
+        replace_if_exists: 0,
+        root_directory: root.as_raw_handle(),
+        filename_length: (wide.len() * 2) as u32,
+        filename: [0; 255],
+    };
+    buffer.filename[..wide.len()].copy_from_slice(&wide);
+    let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
+    // SAFETY: repr(C) matches the native FILE_RENAME_INFORMATION header;
+    // buffer contains the entire bounded UTF-16 tail. Both handles remain live.
+    let status = unsafe {
+        NtSetInformationFile(
+            file.as_raw_handle(),
+            status_block.as_mut_ptr(),
+            (&buffer as *const RenameBuffer).cast(),
+            size_of::<RenameBuffer>() as u32,
+            FileRenameInformation,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(status_error(status))
+    }
 }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Windows handle-relative private destination staging and no-replace publication primitive.
 - macOS private-directory destination staging and exclusive publication primitive.
 - macOS native handle-relative source-read primitive and shared Unix metadata-change detection tests.
 - Linux private unnamed destination staging, exclusive no-overwrite publication, and real filesystem transfer tests.
