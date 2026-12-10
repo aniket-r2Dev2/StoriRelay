@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Bounded recursive read-only migration manifests with empty directory preservation and malformed-tree rejection.
+- Unified native local copy batch execution with bounded reviewed mappings and stop-on-failure reports.
+- Windows handle-relative private destination staging and no-replace publication primitive.
 - macOS private-directory destination staging and exclusive publication primitive.
 - macOS native handle-relative source-read primitive and shared Unix metadata-change detection tests.
 - Linux private unnamed destination staging, exclusive no-overwrite publication, and real filesystem transfer tests.

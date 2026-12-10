@@ -12,7 +12,12 @@ pub mod confined_windows;
 pub mod destination_linux;
 #[cfg(target_os = "macos")]
 pub mod destination_macos;
+#[cfg(windows)]
+pub mod destination_windows;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod local_copy;
 pub mod local_discovery;
+pub mod manifest;
 pub mod planner;
 pub mod provider;
 pub mod provider_io;
