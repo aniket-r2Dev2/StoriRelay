@@ -15,9 +15,10 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::Foundation::{HANDLE, UNICODE_STRING};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_READ, FILE_TYPE_DISK,
-    FILE_WRITE_DATA, GetFileInformationByHandle, GetFileType, SYNCHRONIZE,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FILE_WRITE_DATA, GetFileInformationByHandle,
+    GetFileType, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -326,4 +327,62 @@ pub fn publish_stage(file: &File, root: &File, name: &str) -> io::Result<()> {
     } else {
         Err(status_error(status))
     }
+}
+
+/// Create one directory relative to a preauthorized parent. FILE_CREATE
+/// refuses existing entries and returns the newly created directory handle.
+/// ACL inheritance is a caller precondition. Do not retry failures blindly.
+pub fn create_directory(parent: &File, name: &str) -> io::Result<File> {
+    let root = checked_info(parent, true)?;
+    if !valid_component(name) {
+        return Err(invalid());
+    }
+    let mut wide: Vec<u16> = name.encode_utf16().collect();
+    let length = u16::try_from(wide.len() * 2).map_err(|_| invalid())?;
+    let mut unicode = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: parent.as_raw_handle(),
+        ObjectName: &mut unicode,
+        Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+        SecurityDescriptor: null_mut(),
+        SecurityQualityOfService: null_mut(),
+    };
+    let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
+    let mut handle: HANDLE = null_mut();
+    // SAFETY: the initialized attributes and UTF-16 name remain live for
+    // the synchronous native call. Output pointers are valid and writable.
+    // Successful FILE_CREATE transfers ownership of the new directory handle.
+    let status = unsafe {
+        NtCreateFile(
+            &mut handle,
+            FILE_LIST_DIRECTORY
+                | FILE_READ_ATTRIBUTES
+                | FILE_WRITE_DATA
+                | FILE_APPEND_DATA
+                | SYNCHRONIZE,
+            &attributes,
+            status_block.as_mut_ptr(),
+            null(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_CREATE,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            null(),
+            0,
+        )
+    };
+    if status != 0 || handle.is_null() {
+        return Err(status_error(status));
+    }
+    // SAFETY: success returned a newly owned handle.
+    let file = unsafe { File::from_raw_handle(handle) };
+    if checked_info(&file, true)?.dwVolumeSerialNumber != root.dwVolumeSerialNumber {
+        return Err(denied());
+    }
+    Ok(file)
 }
