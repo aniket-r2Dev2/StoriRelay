@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Unified native local copy batch execution with bounded reviewed mappings and stop-on-failure reports.
 - Windows handle-relative private destination staging and no-replace publication primitive.
 - macOS private-directory destination staging and exclusive publication primitive.
 - macOS native handle-relative source-read primitive and shared Unix metadata-change detection tests.
