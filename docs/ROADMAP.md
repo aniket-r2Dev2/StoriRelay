@@ -22,7 +22,11 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 
 - [x] Linux unnamed private destination staging, atomic exclusive publication and failure-cleanup tests.
 - [x] macOS same-filesystem private-directory staging and exclusive publication primitive for trusted local filesystems.
-- [ ] Windows secure destination staging and publication; macOS private-directory provisioning, ACL validation and crash cleanup.
+- [x] Windows same-filesystem private-directory staging, handle-relative exclusive publication and abort cleanup primitive for trusted local filesystems.
+- [x] Shared native local copy batch executor with explicit reviewed mappings, bounded file and byte totals, conservative name collision preflight, verified staged transfers and stop-on-first-failure reports.
+- [x] Read-only recursive migration manifest from paginated discovery, preserving empty directories and bounding entries, pages, paths and bytes; reject duplicate identities, cursor cycles and conservative name collisions.
+- [ ] Native secure directory creation and recursive execution, destination preflight and Unicode normalization.
+- [ ] macOS and Windows private-directory provisioning, ACL validation and crash cleanup; Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP
 - [ ] BYO OAuth desktop client, PKCE, Keychain, revocation and scoped access.
