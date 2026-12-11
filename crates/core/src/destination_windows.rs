@@ -1,5 +1,5 @@
 //! Windows private-directory destination staging. Local filesystem only.
-//! Caller must provision private ACLs and authorize directory handles.
+//! Private protected DACLs are checked on native handles.
 
 use crate::provider::{Capabilities, ObjectKey, Provider, ProviderInstanceId};
 use crate::provider_io::{
@@ -19,6 +19,7 @@ pub struct WindowsDestination {
 
 struct WindowsStage {
     directory: File,
+    staging: File,
     file: File,
     name: DestinationName,
     sealed: bool,
@@ -55,8 +56,7 @@ impl WindowsDestination {
 
     /// The staging directory must be non-synced, private by ACL, distinct
     /// from the destination, and on the same trusted local filesystem.
-    /// Handles must permit creation and rename. ACL provisioning is not
-    /// implemented by this primitive.
+    /// Handles must permit creation, security inspection and rename.
     pub fn from_directories(
         directory: File,
         staging: File,
@@ -96,7 +96,9 @@ impl Destination for WindowsDestination {
         if crate::name_policy::collision_key(name.as_str()).is_err() {
             return Err(ProviderError::InvalidRequest);
         }
+        storirelay_windows_fs::validate_private_directory(&self.staging).map_err(map_error)?;
         let directory = self.directory.try_clone().map_err(|_| ProviderError::Io)?;
+        let staging = self.staging.try_clone().map_err(|_| ProviderError::Io)?;
         for _ in 0..64 {
             let temporary = format!(
                 ".storirelay-{}-{:016x}",
@@ -110,6 +112,7 @@ impl Destination for WindowsDestination {
             };
             return Ok(Box::new(WindowsStage {
                 directory,
+                staging,
                 file,
                 name: name.clone(),
                 sealed: false,
@@ -121,6 +124,11 @@ impl Destination for WindowsDestination {
 }
 
 impl WindowsStage {
+    fn check_privacy(&self) -> Result<(), ProviderError> {
+        storirelay_windows_fs::validate_private_directory(&self.staging).map_err(map_error)?;
+        storirelay_windows_fs::validate_private_stage(&self.file).map_err(map_error)
+    }
+
     fn cleanup(&mut self) -> Result<(), ProviderError> {
         if self.pending {
             storirelay_windows_fs::delete_stage(&self.file).map_err(map_error)?;
@@ -151,6 +159,7 @@ impl Write for WindowsStage {
 
 impl StagedWrite for WindowsStage {
     fn open_verification_read(&mut self) -> Result<Box<dyn Read + Send + '_>, ProviderError> {
+        self.check_privacy()?;
         self.file
             .seek(SeekFrom::Start(0))
             .map_err(|_| ProviderError::Io)?;
@@ -162,6 +171,7 @@ impl StagedWrite for WindowsStage {
         if !self.sealed {
             return Err(ProviderError::InvalidRequest);
         }
+        self.check_privacy()?;
         self.file.sync_all().map_err(|_| ProviderError::Io)?;
         storirelay_windows_fs::publish_stage(&self.file, &self.directory, self.name.as_str())
             .map_err(map_error)?;

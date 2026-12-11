@@ -50,7 +50,13 @@ impl Fixture {
                 fs::DirBuilder::new().mode(0o700).create(&staging).unwrap();
             }
             #[cfg(windows)]
-            fs::create_dir(&staging).unwrap();
+            drop(
+                storirelay_windows_fs::create_private_directory(
+                    &open_directory(&self.0),
+                    "private",
+                )
+                .unwrap(),
+            );
             LocalDestination::from_directories(
                 open_directory(&target),
                 open_directory(&staging),

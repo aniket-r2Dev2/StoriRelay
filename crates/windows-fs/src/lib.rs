@@ -22,6 +22,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
+mod privacy;
+
 const OBJ_CASE_INSENSITIVE: u32 = 0x40;
 const OBJ_DONT_REPARSE: u32 = 0x1000;
 
@@ -181,10 +183,22 @@ fn status_error(status: i32) -> io::Error {
     }
 }
 
-/// The caller must authorize both directory handles and establish a private
-/// ACL on staging. These checks are identity checks, not ACL validation.
+/// Require an owner-only protected DACL on a non-reparse directory.
+pub fn validate_private_directory(file: &File) -> io::Result<()> {
+    checked_info(file, true)?;
+    privacy::validate(file)
+}
+
+/// Require an owner-only protected DACL on a single-link regular stage.
+pub fn validate_private_stage(file: &File) -> io::Result<()> {
+    checked_info(file, false)?;
+    privacy::validate(file)
+}
+
+/// Check the staging identity and its private DACL, not ambient paths.
 pub fn validate_destination(root: &File, staging: &File) -> io::Result<()> {
     let root = checked_info(root, true)?;
+    validate_private_directory(staging)?;
     let staging = checked_info(staging, true)?;
     if root.dwVolumeSerialNumber != staging.dwVolumeSerialNumber
         || (root.nFileIndexHigh, root.nFileIndexLow)
@@ -195,10 +209,12 @@ pub fn validate_destination(root: &File, staging: &File) -> io::Result<()> {
     Ok(())
 }
 
-/// Create an exclusive stage with no sharing, inheriting the private
-/// directory's security descriptor. There is no truncate/overwrite fallback.
+/// Create an exclusive stage with no sharing, using
+/// an explicit protected process-user DACL. There is no overwrite fallback.
 pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
+    validate_private_directory(staging)?;
     let parent = checked_info(staging, true)?;
+    let descriptor = privacy::descriptor()?;
     if !valid_component(name) {
         return Err(invalid());
     }
@@ -214,7 +230,7 @@ pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
         RootDirectory: staging.as_raw_handle(),
         ObjectName: &mut unicode,
         Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
-        SecurityDescriptor: null_mut(),
+        SecurityDescriptor: descriptor.as_ptr(),
         SecurityQualityOfService: null_mut(),
     };
     let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
@@ -224,7 +240,12 @@ pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
     let status = unsafe {
         NtCreateFile(
             &mut handle,
-            FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
+            FILE_READ_DATA
+                | FILE_WRITE_DATA
+                | FILE_READ_ATTRIBUTES
+                | DELETE
+                | SYNCHRONIZE
+                | privacy::SECURITY_READ,
             &attributes,
             status_block.as_mut_ptr(),
             null(),
@@ -242,7 +263,12 @@ pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
     // SAFETY: successful synchronous creation returned an owned handle.
     let file = unsafe { File::from_raw_handle(handle) };
     match checked_info(&file, false) {
-        Ok(value) if value.dwVolumeSerialNumber == parent.dwVolumeSerialNumber => Ok(file),
+        Ok(value)
+            if value.dwVolumeSerialNumber == parent.dwVolumeSerialNumber
+                && validate_private_stage(&file).is_ok() =>
+        {
+            Ok(file)
+        }
         _ => {
             delete_stage(&file)?;
             Err(denied())
@@ -303,6 +329,7 @@ pub fn publish_stage(file: &File, root: &File, name: &str) -> io::Result<()> {
     if !valid_component(name) {
         return Err(invalid());
     }
+    validate_private_stage(file)?;
     let source = checked_info(file, false)?;
     let target = checked_info(root, true)?;
     if source.dwVolumeSerialNumber != target.dwVolumeSerialNumber {
@@ -342,6 +369,21 @@ pub fn publish_stage(file: &File, root: &File, name: &str) -> io::Result<()> {
 /// refuses existing entries and returns the newly created directory handle.
 /// ACL inheritance is a caller precondition. Do not retry failures blindly.
 pub fn create_directory(parent: &File, name: &str) -> io::Result<File> {
+    create_directory_impl(parent, name, false)
+}
+
+/// Create a fresh directory with an explicit process-user-only protected DACL.
+/// The caller authorizes the parent and excludes hostile namespace changes.
+pub fn create_private_directory(parent: &File, name: &str) -> io::Result<File> {
+    create_directory_impl(parent, name, true)
+}
+
+fn create_directory_impl(parent: &File, name: &str, private: bool) -> io::Result<File> {
+    let descriptor = if private {
+        Some(privacy::descriptor()?)
+    } else {
+        None
+    };
     let root = checked_info(parent, true)?;
     if !valid_component(name) {
         return Err(invalid());
@@ -358,7 +400,9 @@ pub fn create_directory(parent: &File, name: &str) -> io::Result<File> {
         RootDirectory: parent.as_raw_handle(),
         ObjectName: &mut unicode,
         Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
-        SecurityDescriptor: null_mut(),
+        SecurityDescriptor: descriptor
+            .as_ref()
+            .map_or(null_mut(), privacy::PrivateDescriptor::as_ptr),
         SecurityQualityOfService: null_mut(),
     };
     let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
@@ -373,7 +417,8 @@ pub fn create_directory(parent: &File, name: &str) -> io::Result<File> {
                 | FILE_READ_ATTRIBUTES
                 | FILE_WRITE_DATA
                 | FILE_APPEND_DATA
-                | SYNCHRONIZE,
+                | SYNCHRONIZE
+                | if private { privacy::SECURITY_READ } else { 0 },
             &attributes,
             status_block.as_mut_ptr(),
             null(),
@@ -392,6 +437,9 @@ pub fn create_directory(parent: &File, name: &str) -> io::Result<File> {
     let file = unsafe { File::from_raw_handle(handle) };
     if checked_info(&file, true)?.dwVolumeSerialNumber != root.dwVolumeSerialNumber {
         return Err(denied());
+    }
+    if private {
+        validate_private_directory(&file)?;
     }
     Ok(file)
 }

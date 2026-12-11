@@ -32,7 +32,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Independent local published-file readback through the authorized native destination, exact size and SHA-256 verification, distinct completed receipts and post-commit failure reconciliation.
 - [ ] Mount alias and concurrent namespace threat review; review Unix mkdir/open races and Windows ACL inheritance; expand filesystem-specific Unicode equivalence testing.
 - [x] macOS fresh private staging session provisioning from an authorized non-synced parent, disjoint root and same-volume checks, native extended ACL rejection on directories and stages.
-- [ ] Windows private-directory provisioning and DACL validation; both platforms crash cleanup and durable reconciliation; Windows namespace durability review.
+- [x] Windows exclusive staging session provisioning and explicit protected process-user DACLs on session directories and stages; descriptor validation before use and publication.
+- [ ] Both platforms abandoned staging reconciliation and crash cleanup; Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP
 - [ ] BYO OAuth desktop client, PKCE, Keychain, revocation and scoped access.

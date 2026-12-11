@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Windows private staging sessions with explicit protected user-only DACLs and native descriptor validation.
 - Provision fresh isolated macOS staging sessions and enforce native extended ACL absence on private directories and stage files.
 - Require independent published-file size and SHA-256 readback for completed local migration receipts; preserve commit evidence on readback failure.
 - International filename support with conservative Unicode normalization and collision checks; preserve discovered spelling.

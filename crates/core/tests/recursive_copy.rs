@@ -54,7 +54,16 @@ impl Fixture {
                     #[cfg(any(target_os = "macos", windows))]
                     let staging = {
                         let path = root.join("private");
+                        #[cfg(target_os = "macos")]
                         mkdir(&path).unwrap();
+                        #[cfg(windows)]
+                        drop(
+                            storirelay_windows_fs::create_private_directory(
+                                &open_directory(&root),
+                                "private",
+                            )
+                            .unwrap(),
+                        );
                         path
                     };
                     return Self {
