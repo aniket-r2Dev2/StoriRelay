@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use storirelay_core::directory::{DirectoryError, DirectoryParent};
+use storirelay_core::journal::{CheckpointState, Journal, JournalError, RootCheckpoint};
 use storirelay_core::local_copy::{CopyFailure, LocalSource};
 use storirelay_core::local_manifest::LocalManifest;
 use storirelay_core::manifest::ManifestLimits;
@@ -12,6 +13,7 @@ use storirelay_core::provider::{OpaqueId, ProviderInstanceId};
 use storirelay_core::provider_io::{CommitEvidence, DestinationName};
 use storirelay_core::recursive_copy::{
     Completion, TreeFailure, TreeReport, TreeStartError, TreeTarget, execute_tree,
+    execute_tree_journaled,
 };
 use storirelay_core::root_identity::RootError;
 
@@ -100,6 +102,15 @@ impl Fixture {
         manifest: &LocalManifest,
         cancel: bool,
     ) -> Result<TreeReport, TreeStartError> {
+        self.execute_with_journal(manifest, cancel, None)
+    }
+
+    fn execute_with_journal(
+        &self,
+        manifest: &LocalManifest,
+        cancel: bool,
+        journal: Option<&mut Journal>,
+    ) -> Result<TreeReport, TreeStartError> {
         let source = LocalSource::from_directory(open_directory(&self.source)).unwrap();
         let parent = DirectoryParent::from_directory(open_directory(&self.target)).unwrap();
         #[cfg(any(target_os = "macos", windows))]
@@ -113,13 +124,14 @@ impl Fixture {
             #[cfg(any(target_os = "macos", windows))]
             staging_path: &self.staging,
         };
-        execute_tree(
-            &source,
-            &target,
-            &DestinationName::new("copy").unwrap(),
-            manifest,
-            &AtomicBool::new(cancel),
-        )
+        let folder = DestinationName::new("copy").unwrap();
+        let cancel = AtomicBool::new(cancel);
+        match journal {
+            Some(journal) => {
+                execute_tree_journaled(&source, &target, &folder, manifest, &cancel, journal)
+            }
+            None => execute_tree(&source, &target, &folder, manifest, &cancel),
+        }
     }
 }
 
@@ -469,4 +481,126 @@ fn copies_international_tree_without_rewriting_discovered_paths() {
     assert_eq!(fs::read(copy.join("नमस्ते.txt")).unwrap(), b"hello");
     assert!(copy.join("資料/空").is_dir());
     assert_eq!(fs::read(dir.join(filename)).unwrap(), b"unicode");
+}
+
+#[test]
+fn journaled_tree_records_root_and_verified_entries() {
+    let fixture = Fixture::new();
+    mkdir(&fixture.source.join("a")).unwrap();
+    fs::write(fixture.source.join("a/file"), b"abc").unwrap();
+    let manifest = fixture.manifest();
+    let path = fixture.root.join("job.sqlite");
+    let mut journal = Journal::create(
+        &path,
+        manifest.manifest(),
+        &DestinationName::new("copy").unwrap(),
+    )
+    .unwrap();
+    let report = fixture
+        .execute_with_journal(&manifest, false, Some(&mut journal))
+        .unwrap();
+    assert_eq!(report.stopped, None);
+    assert_eq!(report.completed.len(), 2);
+    drop(journal);
+    let mut journal = Journal::open(&path).unwrap();
+    assert_eq!(journal.root_checkpoint().unwrap(), RootCheckpoint::Created);
+    let rows = journal.checkpoints().unwrap();
+    assert_eq!(rows[0].state, CheckpointState::DirectoryRecorded);
+    assert_eq!(rows[1].state, CheckpointState::LocalVerified);
+    let Completion::File(receipt) = report.completed[1] else {
+        panic!("expected file receipt");
+    };
+    assert_eq!(rows[1].checksum, Some(receipt.transfer().sha256));
+    assert_eq!(
+        fixture.execute_with_journal(&manifest, false, Some(&mut journal)),
+        Err(TreeStartError::Target(TreeFailure::Journal(
+            JournalError::InvalidTransition
+        )))
+    );
+    assert_eq!(
+        fs::read(fixture.target.join("copy/a/file")).unwrap(),
+        b"abc"
+    );
+}
+
+#[test]
+fn journaled_root_conflict_preserves_uncertain_intent_without_overwrite() {
+    let fixture = Fixture::new();
+    let manifest = fixture.manifest();
+    let copy = fixture.target.join("copy");
+    mkdir(&copy).unwrap();
+    fs::write(copy.join("existing"), b"keep").unwrap();
+    let path = fixture.root.join("job.sqlite");
+    let mut journal = Journal::create(
+        &path,
+        manifest.manifest(),
+        &DestinationName::new("copy").unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        fixture.execute_with_journal(&manifest, false, Some(&mut journal)),
+        Err(TreeStartError::Target(TreeFailure::Directory(_)))
+    ));
+    drop(journal);
+    let mut journal = Journal::open(&path).unwrap();
+    assert_eq!(journal.root_checkpoint().unwrap(), RootCheckpoint::Started);
+    assert_eq!(
+        fixture.execute_with_journal(&manifest, false, Some(&mut journal)),
+        Err(TreeStartError::Target(TreeFailure::Journal(
+            JournalError::InvalidTransition
+        )))
+    );
+    assert_eq!(fs::read(copy.join("existing")).unwrap(), b"keep");
+}
+
+#[test]
+fn journaled_preflight_failures_leave_root_pending() {
+    let fixture = Fixture::new();
+    fs::write(fixture.source.join("file"), b"abc").unwrap();
+    let manifest = fixture.manifest();
+    let mut journal = Journal::create(
+        &fixture.root.join("job.sqlite"),
+        manifest.manifest(),
+        &DestinationName::new("copy").unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        fixture.execute_with_journal(&manifest, true, Some(&mut journal)),
+        Err(TreeStartError::Preflight {
+            failure: TreeFailure::Cancelled,
+            ..
+        })
+    ));
+    fs::write(fixture.source.join("file"), b"changed").unwrap();
+    assert!(matches!(
+        fixture.execute_with_journal(&manifest, false, Some(&mut journal)),
+        Err(TreeStartError::Preflight {
+            failure: TreeFailure::Copy(CopyFailure::SourceSizeChanged),
+            ..
+        })
+    ));
+    assert_eq!(journal.root_checkpoint().unwrap(), RootCheckpoint::Pending);
+    assert_eq!(
+        journal.checkpoints().unwrap()[0].state,
+        CheckpointState::Pending
+    );
+    assert!(!fixture.target.join("copy").exists());
+}
+
+#[test]
+fn journaled_tree_rejects_different_folder_mapping() {
+    let fixture = Fixture::new();
+    let manifest = fixture.manifest();
+    let mut journal = Journal::create(
+        &fixture.root.join("job.sqlite"),
+        manifest.manifest(),
+        &DestinationName::new("other").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.execute_with_journal(&manifest, false, Some(&mut journal)),
+        Err(TreeStartError::Target(TreeFailure::InvalidManifest))
+    );
+    assert_eq!(journal.root_checkpoint().unwrap(), RootCheckpoint::Pending);
+    assert!(!fixture.target.join("copy").exists());
 }
