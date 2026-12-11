@@ -259,3 +259,146 @@ fn destination_path_replacement_does_not_redirect_publication() {
     assert_eq!(fs::read(moved.join("copy")).unwrap(), b"abc");
     assert!(!fixture.target.join("copy").exists());
 }
+
+fn manifest_for(path: &std::path::Path) -> storirelay_core::local_manifest::LocalManifest {
+    use std::num::NonZeroUsize;
+    use storirelay_core::local_manifest::LocalManifest;
+    use storirelay_core::manifest::ManifestLimits;
+    LocalManifest::snapshot(
+        path,
+        key("source").provider,
+        NonZeroUsize::new(100).unwrap(),
+        ManifestLimits {
+            entries: 100,
+            pages: 100,
+            page_size: NonZeroUsize::new(10).unwrap(),
+            bytes: 1000,
+        },
+    ).unwrap()
+}
+
+fn parent_for(path: &std::path::Path) -> storirelay_core::directory::DirectoryParent {
+    storirelay_core::directory::DirectoryParent::from_directory(File::open(path).unwrap()).unwrap()
+}
+
+fn add_acl(path: &std::path::Path, rule: &str) {
+    let status = std::process::Command::new("/bin/chmod")
+        .args(["+a", rule]).arg(path).status().unwrap();
+    assert!(status.success(), "ACL fixture setup failed");
+}
+
+fn remove_acl(path: &std::path::Path) {
+    assert!(std::process::Command::new("/bin/chmod").arg("-N").arg(path).status().unwrap().success());
+}
+
+#[test]
+fn provisions_fresh_isolated_sessions_and_uses_them_for_transfer() {
+    use storirelay_core::private_staging::provision;
+    let fixture = Fixture::new();
+    let source = fixture.root.join("source");
+    fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+    let manifest = manifest_for(&source);
+    let parent = parent_for(&fixture.stage);
+    let target = parent_for(&fixture.target);
+    let create = || provision(&parent, &fixture.stage, &manifest, &target, &fixture.target).unwrap();
+    let first = create();
+    let second = create();
+    assert_ne!(first.path(), second.path());
+    assert!(first.path().starts_with(fixture.stage.canonicalize().unwrap()));
+    assert_eq!(fs::metadata(first.path()).unwrap().permissions().mode() & 0o777, 0o700);
+    let adapter = MacDestination::from_directories(
+        File::open(&fixture.target).unwrap(),
+        first.try_clone_handle().unwrap(),
+        key("a"),
+    ).unwrap();
+    let stage = adapter.begin_create(&key("a"), &name("copy")).unwrap();
+    transfer_staged(&mut Cursor::new(b"abc"), stage, limits(3), &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(fixture.target.join("copy")).unwrap(), b"abc");
+    assert!(fs::read_dir(first.path()).unwrap().next().is_none());
+    assert!(fs::read_dir(second.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn provisioning_rejects_overlaps_wrong_handles_and_public_parent() {
+    use storirelay_core::private_staging::{StagingError, provision};
+    use storirelay_core::root_identity::RootError;
+    let fixture = Fixture::new();
+    let source = fixture.root.join("source");
+    fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+    let manifest = manifest_for(&source);
+    let parent = parent_for(&fixture.stage);
+    let target = parent_for(&fixture.target);
+    assert!(matches!(
+        provision(&parent, &source, &manifest, &target, &fixture.target),
+        Err(StagingError::Root(RootError::Mismatch))
+    ));
+    assert!(matches!(
+        provision(&parent_for(&source), &source, &manifest, &target, &fixture.target),
+        Err(StagingError::Root(RootError::Overlap))
+    ));
+    assert!(matches!(
+        provision(&target, &fixture.target, &manifest, &target, &fixture.target),
+        Err(StagingError::Root(RootError::Overlap))
+    ));
+    fs::set_permissions(&fixture.stage, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        provision(&parent, &fixture.stage, &manifest, &target, &fixture.target),
+        Err(StagingError::Permissions(ProviderError::Unauthorized))
+    ));
+    assert!(fixture.empty_stage());
+}
+
+#[test]
+fn rejects_extended_acl_even_with_owner_only_mode_and_rechecks_before_staging() {
+    let fixture = Fixture::new();
+    let adapter = fixture.adapter();
+    add_acl(&fixture.stage, "everyone allow list,search");
+    assert_eq!(fs::metadata(&fixture.stage).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(matches!(
+        MacDestination::from_directories(File::open(&fixture.target).unwrap(), File::open(&fixture.stage).unwrap(), key("a")),
+        Err(ProviderError::Unauthorized)
+    ));
+    assert!(matches!(
+        adapter.begin_create(&key("a"), &name("copy")),
+        Err(ProviderError::Unauthorized)
+    ));
+    assert!(fixture.empty_stage());
+    remove_acl(&fixture.stage);
+    let stage = adapter.begin_create(&key("a"), &name("copy")).unwrap();
+    stage.abort().unwrap();
+}
+
+#[test]
+fn refuses_stage_file_acl_changed_after_creation_without_publishing() {
+    let fixture = Fixture::new();
+    let adapter = fixture.adapter();
+    let mut stage = adapter.begin_create(&key("a"), &name("copy")).unwrap();
+    stage.write_all(b"abc").unwrap();
+    let path = fs::read_dir(&fixture.stage).unwrap().next().unwrap().unwrap().path();
+    add_acl(&path, "everyone allow read");
+    assert!(matches!(stage.open_verification_read(), Err(ProviderError::Unauthorized)));
+    assert_eq!(stage.commit(), Err(ProviderError::InvalidRequest));
+    assert!(!fixture.target.join("copy").exists());
+    // Cleanup is intentionally refused while the stage identity/privacy check fails.
+    assert!(path.exists());
+    remove_acl(&path);
+}
+
+#[test]
+fn provisioned_handle_rejects_permission_change_and_path_replacement() {
+    use storirelay_core::private_staging::{StagingError, provision};
+    let fixture = Fixture::new();
+    let source = fixture.root.join("source");
+    fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+    let manifest = manifest_for(&source);
+    let session = provision(&parent_for(&fixture.stage), &fixture.stage, &manifest, &parent_for(&fixture.target), &fixture.target).unwrap();
+    add_acl(session.path(), "everyone allow list,search");
+    assert!(matches!(session.try_clone_handle(), Err(StagingError::Permissions(ProviderError::Unauthorized))));
+    remove_acl(session.path());
+    assert!(session.try_clone_handle().is_ok());
+    let moved = fixture.stage.join("moved");
+    fs::rename(session.path(), &moved).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(session.path()).unwrap();
+    assert!(matches!(session.try_clone_handle(), Err(StagingError::Root(_))));
+    assert!(moved.is_dir());
+}
