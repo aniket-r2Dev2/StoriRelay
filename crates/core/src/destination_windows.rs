@@ -36,6 +36,23 @@ fn map_error(error: io::Error) -> ProviderError {
 }
 
 impl WindowsDestination {
+    pub(crate) fn open_published(
+        &self,
+        parent: &ObjectKey,
+        name: &DestinationName,
+    ) -> Result<crate::checked_source::CheckedSource, ProviderError> {
+        if parent != &self.root {
+            return Err(ProviderError::Unauthorized);
+        }
+        crate::name_policy::collision_key(name.as_str())
+            .map_err(|_| ProviderError::InvalidRequest)?;
+        let root = crate::confined_windows::ConfinedRoot::from_directory(
+            self.directory.try_clone().map_err(|_| ProviderError::Io)?,
+        )?;
+        let path = crate::relative_path::RelativeFilePath::new(&[name.as_str()])?;
+        root.open_checked(&path)
+    }
+
     /// The staging directory must be non-synced, private by ACL, distinct
     /// from the destination, and on the same trusted local filesystem.
     /// Handles must permit creation and rename. ACL provisioning is not

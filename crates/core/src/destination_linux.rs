@@ -34,6 +34,23 @@ fn map_error(error: Errno) -> ProviderError {
 }
 
 impl LinuxDestination {
+    pub(crate) fn open_published(
+        &self,
+        parent: &ObjectKey,
+        name: &DestinationName,
+    ) -> Result<crate::checked_source::CheckedSource, ProviderError> {
+        if parent != &self.root {
+            return Err(ProviderError::Unauthorized);
+        }
+        crate::name_policy::collision_key(name.as_str())
+            .map_err(|_| ProviderError::InvalidRequest)?;
+        let root = crate::confined_linux::ConfinedRoot::from_directory(
+            self.directory.try_clone().map_err(|_| ProviderError::Io)?,
+        )?;
+        let path = crate::relative_path::RelativeFilePath::new(&[name.as_str()])?;
+        root.open_checked(&path)
+    }
+
     /// The caller is responsible for authorizing the directory and assigning
     /// a fresh connection identity. This adapter accepts only its root key.
     pub fn from_directory(directory: File, root: ObjectKey) -> Result<Self, ProviderError> {

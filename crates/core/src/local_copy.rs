@@ -4,6 +4,7 @@
 use crate::name_policy::collision_key;
 use crate::provider::ObjectKey;
 use crate::provider_io::{Destination, DestinationName, ProviderError};
+use crate::published::{PublicationError, PublishedReceipt, verify_published};
 use crate::relative_path::RelativeFilePath;
 use crate::transfer::{
     Sha256Digest, TransferError, TransferLimits, TransferReceipt, transfer_staged,
@@ -94,6 +95,11 @@ pub enum CopyFailure {
     SourceSizeChanged,
     Destination(ProviderError),
     Transfer(TransferError),
+    /// Commit succeeded; the published name remains and needs reconciliation.
+    AfterCommit {
+        receipt: TransferReceipt,
+        failure: PublicationError,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,11 +108,11 @@ pub struct Stopped {
     pub failure: CopyFailure,
 }
 
-/// Receipts refer to a contiguous completed prefix of the reviewed plan.
+/// Receipts refer to a contiguous published-readback-verified prefix of the reviewed plan.
 /// A stopped batch is not rolled back and must never be blindly retried.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BatchReport {
-    pub completed: Vec<TransferReceipt>,
+    pub completed: Vec<PublishedReceipt>,
     pub completed_bytes: u64,
     pub stopped: Option<Stopped>,
 }
@@ -117,7 +123,7 @@ fn copy_one(
     parent: &ObjectKey,
     item: &CopyItem,
     cancel: &AtomicBool,
-) -> Result<TransferReceipt, CopyFailure> {
+) -> Result<PublishedReceipt, CopyFailure> {
     if cancel.load(Ordering::Acquire) {
         return Err(CopyFailure::Cancelled);
     }
@@ -133,7 +139,7 @@ fn copy_one(
     let stage = destination
         .begin_create(parent, &item.destination)
         .map_err(CopyFailure::Destination)?;
-    transfer_staged(
+    let receipt = transfer_staged(
         &mut input,
         stage,
         TransferLimits {
@@ -143,7 +149,9 @@ fn copy_one(
         },
         cancel,
     )
-    .map_err(CopyFailure::Transfer)
+    .map_err(CopyFailure::Transfer)?;
+    verify_published(destination, parent, &item.destination, receipt, cancel)
+        .map_err(|failure| CopyFailure::AfterCommit { receipt, failure })
 }
 
 /// Sequential local-only copy. Source and destination handles must already be
@@ -167,7 +175,7 @@ pub fn execute_batch(
             Ok(receipt) => {
                 // The immutable plan bounds total bytes and each transfer
                 // enforces its exact length.
-                report.completed_bytes += receipt.bytes;
+                report.completed_bytes += receipt.transfer().bytes;
                 report.completed.push(receipt);
             }
             Err(failure) => {

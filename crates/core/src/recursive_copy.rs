@@ -9,8 +9,8 @@ use crate::local_manifest::LocalManifest;
 use crate::manifest::{Manifest, ManifestKind};
 use crate::provider::{ObjectKey, OpaqueId, ProviderInstanceId};
 use crate::provider_io::{DestinationName, ProviderError};
+use crate::published::PublishedReceipt;
 use crate::root_identity::{RootError, RootWitness, validate_disjoint};
-use crate::transfer::TransferReceipt;
 #[cfg(any(target_os = "macos", windows))]
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -50,7 +50,7 @@ pub enum TreeStartError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Completion {
     Directory,
-    File(TransferReceipt),
+    File(PublishedReceipt),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,7 +161,7 @@ fn check_roots(
 /// mutation, then recheck on transfer. This is not a frozen source snapshot:
 /// root identity and overlap checks are advisory in a quiescent namespace.
 /// Empty-directory entries are advisory; content and remote durability
-/// are not established. Only staged integrity is verified.
+/// are not established. Staged and published local bytes are verified, not remote persistence.
 pub fn execute_tree(
     source: &LocalSource,
     target: &TreeTarget<'_>,
@@ -243,7 +243,7 @@ pub fn execute_tree(
         match result {
             Ok(completion) => {
                 if let Completion::File(receipt) = completion {
-                    report.completed_bytes += receipt.bytes;
+                    report.completed_bytes += receipt.transfer().bytes;
                 }
                 report.completed.push(completion);
             }
