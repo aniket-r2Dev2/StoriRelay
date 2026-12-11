@@ -1,27 +1,32 @@
 //! Internal recursive copy into an exclusively created destination subtree.
-//! Caller must authorize disjoint source, destination and private staging roots.
+//! Caller must authorize roots and exclude hostile namespace mutations.
 
 use crate::directory::{DirectoryError, DirectoryParent};
 use crate::local_copy::{
     CopyBatch, CopyFailure, CopyItem, LocalDestination, LocalSource, PlanError, execute_batch,
 };
+use crate::local_manifest::LocalManifest;
 use crate::manifest::{Manifest, ManifestKind};
 use crate::provider::{ObjectKey, OpaqueId, ProviderInstanceId};
 use crate::provider_io::{DestinationName, ProviderError};
+use crate::root_identity::{RootError, RootWitness, validate_disjoint};
 use crate::transfer::TransferReceipt;
 #[cfg(any(target_os = "macos", windows))]
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Authorized destination context. The namespace must be fresh for this run.
-/// The caller must ensure all three roots are disjoint, on supported trusted
-/// local filesystems, with private staging ACLs and no hostile namespace changes.
+/// Paths are identity witnesses for the authorized handles, not authorization.
+/// Require trusted local filesystems, private staging ACLs and quiescent namespaces.
 pub struct TreeTarget<'a> {
     pub parent: &'a DirectoryParent,
+    pub parent_path: &'a Path,
     pub instance: ProviderInstanceId,
     #[cfg(any(target_os = "macos", windows))]
     pub staging: &'a File,
+    #[cfg(any(target_os = "macos", windows))]
+    pub staging_path: &'a Path,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +34,7 @@ pub enum TreeFailure {
     Cancelled,
     InvalidManifest,
     UnsupportedRevision,
+    Root(RootError),
     Directory(DirectoryError),
     Adapter(ProviderError),
     Copy(CopyFailure),
@@ -120,19 +126,42 @@ fn preflight(
     Ok(())
 }
 
+fn check_roots(
+    source: &LocalSource,
+    target: &TreeTarget<'_>,
+    manifest: &LocalManifest,
+) -> Result<(), TreeFailure> {
+    let source_root = &manifest.root;
+    source_root.check_handle(source.root_handle()).map_err(TreeFailure::Root)?;
+    let destination = RootWitness::capture(target.parent_path).map_err(TreeFailure::Root)?;
+    let handle = target.parent.try_clone_handle().map_err(TreeFailure::Directory)?;
+    destination.check_handle(&handle).map_err(TreeFailure::Root)?;
+    #[cfg(target_os = "linux")]
+    let roots = [&manifest.root, &destination];
+    #[cfg(any(target_os = "macos", windows))]
+    let staging = RootWitness::capture(target.staging_path).map_err(TreeFailure::Root)?;
+    #[cfg(any(target_os = "macos", windows))]
+    staging.check_handle(target.staging).map_err(TreeFailure::Root)?;
+    #[cfg(any(target_os = "macos", windows))]
+    let roots = [&manifest.root, &destination, &staging];
+    validate_disjoint(&roots).map_err(TreeFailure::Root)
+}
+
 /// Copy a reviewed local manifest into a fresh child folder. Never merge into
 /// an existing tree. Validate every file size before the first destination
 /// mutation, then recheck on transfer. This is not a frozen source snapshot:
-/// the caller binds the manifest to its authorized source and ensures disjoint
-/// roots. Empty-directory entries are advisory; content and remote durability
+/// root identity and overlap checks are advisory in a quiescent namespace.
+/// Empty-directory entries are advisory; content and remote durability
 /// are not established. Only staged integrity is verified.
 pub fn execute_tree(
     source: &LocalSource,
     target: &TreeTarget<'_>,
     folder: &DestinationName,
-    manifest: &Manifest,
+    local: &LocalManifest,
     cancel: &AtomicBool,
 ) -> Result<TreeReport, TreeStartError> {
+    check_roots(source, target, local).map_err(TreeStartError::Target)?;
+    let manifest = local.manifest();
     preflight(source, manifest, cancel)?;
     if cancel.load(Ordering::Acquire) {
         return Err(TreeStartError::Target(TreeFailure::Cancelled));
@@ -142,6 +171,7 @@ pub fn execute_tree(
     if cancel.load(Ordering::Acquire) {
         return Err(TreeStartError::Target(TreeFailure::Cancelled));
     }
+    check_roots(source, target, local).map_err(TreeStartError::Target)?;
     let root = target
         .parent
         .create_child(folder)

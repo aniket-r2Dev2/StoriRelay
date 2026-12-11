@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use storirelay_core::directory::{DirectoryError, DirectoryParent};
 use storirelay_core::local_copy::{CopyFailure, LocalSource};
-use storirelay_core::local_discovery::LocalDiscovery;
-use storirelay_core::manifest::{Manifest, ManifestLimits, build_manifest};
+use storirelay_core::local_manifest::LocalManifest;
+use storirelay_core::manifest::ManifestLimits;
 use storirelay_core::provider::{OpaqueId, ProviderInstanceId};
 use storirelay_core::provider_io::{CommitEvidence, DestinationName};
+use storirelay_core::root_identity::RootError;
 use storirelay_core::recursive_copy::{
     Completion, TreeFailure, TreeReport, TreeStartError, TreeTarget, execute_tree,
 };
@@ -70,36 +71,33 @@ impl Fixture {
         }
     }
 
-    fn manifest(&self) -> Manifest {
-        let discovery = LocalDiscovery::snapshot(
+    fn manifest(&self) -> LocalManifest {
+        LocalManifest::snapshot(
             &self.source,
             namespace("source"),
             NonZeroUsize::new(100).unwrap(),
-        )
-        .unwrap();
-        build_manifest(
-            &discovery,
-            discovery.root(),
             ManifestLimits {
                 entries: 100,
                 pages: 200,
                 page_size: NonZeroUsize::new(2).unwrap(),
                 bytes: 1_000_000,
             },
-        )
-        .unwrap()
+        ).unwrap()
     }
 
-    fn execute(&self, manifest: &Manifest, cancel: bool) -> Result<TreeReport, TreeStartError> {
+    fn execute(&self, manifest: &LocalManifest, cancel: bool) -> Result<TreeReport, TreeStartError> {
         let source = LocalSource::from_directory(open_directory(&self.source)).unwrap();
         let parent = DirectoryParent::from_directory(open_directory(&self.target)).unwrap();
         #[cfg(any(target_os = "macos", windows))]
         let staging = open_directory(&self.staging);
         let target = TreeTarget {
             parent: &parent,
+            parent_path: &self.target,
             instance: namespace("destination"),
             #[cfg(any(target_os = "macos", windows))]
             staging: &staging,
+            #[cfg(any(target_os = "macos", windows))]
+            staging_path: &self.staging,
         };
         execute_tree(
             &source,
@@ -151,8 +149,8 @@ fn copies_nested_siblings_empty_directories_and_files() {
     let manifest = fixture.manifest();
     let report = fixture.execute(&manifest, false).unwrap();
     assert_eq!(report.stopped, None);
-    assert_eq!(report.completed.len(), manifest.entries().len());
-    assert_eq!(report.completed_bytes, manifest.total_bytes());
+    assert_eq!(report.completed.len(), manifest.manifest().entries().len());
+    assert_eq!(report.completed_bytes, manifest.manifest().total_bytes());
     assert_eq!(
         report
             .completed
@@ -269,4 +267,150 @@ fn empty_manifest_creates_one_empty_root_and_repeat_conflicts() {
             DirectoryError::Conflict | DirectoryError::OutcomeUncertain(_)
         )))
     ));
+}
+
+fn execute_with_roots(
+    manifest: &LocalManifest,
+    source_path: &Path,
+    target_path: &Path,
+    target_witness: &Path,
+    #[cfg(any(target_os = "macos", windows))] staging_path: &Path,
+) -> Result<TreeReport, TreeStartError> {
+    let source = LocalSource::from_directory(open_directory(source_path)).unwrap();
+    let parent = DirectoryParent::from_directory(open_directory(target_path)).unwrap();
+    #[cfg(any(target_os = "macos", windows))]
+    let staging = open_directory(staging_path);
+    let target = TreeTarget {
+        parent: &parent,
+        parent_path: target_witness,
+        instance: namespace("destination"),
+        #[cfg(any(target_os = "macos", windows))]
+        staging: &staging,
+        #[cfg(any(target_os = "macos", windows))]
+        staging_path,
+    };
+    execute_tree(
+        &source,
+        &target,
+        &DestinationName::new("copy").unwrap(),
+        manifest,
+        &AtomicBool::new(false),
+    )
+}
+
+#[test]
+fn rejects_equal_and_nested_source_destination_roots() {
+    let fixture = Fixture::new();
+    let child = fixture.source.join("child");
+    mkdir(&child).unwrap();
+    let manifest = fixture.manifest();
+    for target in [&fixture.source, &child, &fixture.root] {
+        assert_eq!(
+            execute_with_roots(
+                &manifest,
+                &fixture.source,
+                target,
+                target,
+                #[cfg(any(target_os = "macos", windows))]
+                &fixture.staging,
+            ),
+            Err(TreeStartError::Target(TreeFailure::Root(RootError::Overlap)))
+        );
+        assert!(!target.join("copy").exists());
+    }
+}
+
+#[test]
+fn rejects_manifest_from_different_root_even_with_equal_file_size() {
+    let fixture = Fixture::new();
+    let other = fixture.root.join("other");
+    mkdir(&other).unwrap();
+    fs::write(fixture.source.join("file"), b"abc").unwrap();
+    fs::write(other.join("file"), b"xyz").unwrap();
+    let manifest = fixture.manifest();
+    assert_eq!(
+        execute_with_roots(
+            &manifest,
+            &other,
+            &fixture.target,
+            &fixture.target,
+            #[cfg(any(target_os = "macos", windows))]
+            &fixture.staging,
+        ),
+        Err(TreeStartError::Target(TreeFailure::Root(RootError::Mismatch)))
+    );
+    assert!(!fixture.target.join("copy").exists());
+}
+
+#[test]
+fn rejects_destination_path_witness_for_wrong_handle() {
+    let fixture = Fixture::new();
+    let other = fixture.root.join("other");
+    mkdir(&other).unwrap();
+    let manifest = fixture.manifest();
+    assert_eq!(
+        execute_with_roots(
+            &manifest,
+            &fixture.source,
+            &fixture.target,
+            &other,
+            #[cfg(any(target_os = "macos", windows))]
+            &fixture.staging,
+        ),
+        Err(TreeStartError::Target(TreeFailure::Root(RootError::Mismatch)))
+    );
+    assert!(!fixture.target.join("copy").exists());
+    assert!(!other.join("copy").exists());
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn rejects_staging_inside_either_tree_or_equal_to_root() {
+    let fixture = Fixture::new();
+    let source_child = fixture.source.join("private");
+    let target_child = fixture.target.join("private");
+    mkdir(&source_child).unwrap();
+    mkdir(&target_child).unwrap();
+    let manifest = fixture.manifest();
+    for staging in [&fixture.source, &fixture.target, &source_child, &target_child, &fixture.root] {
+        assert_eq!(
+            execute_with_roots(
+                &manifest,
+                &fixture.source,
+                &fixture.target,
+                &fixture.target,
+                staging,
+            ),
+            Err(TreeStartError::Target(TreeFailure::Root(RootError::Overlap)))
+        );
+        assert!(!fixture.target.join("copy").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_alias_witness_and_replaced_source_root() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let alias = fixture.root.join("alias");
+    symlink(&fixture.source, &alias).unwrap();
+    let manifest = fixture.manifest();
+    assert_eq!(
+        execute_with_roots(
+            &manifest,
+            &fixture.source,
+            &fixture.source,
+            &alias,
+            #[cfg(target_os = "macos")]
+            &fixture.staging,
+        ),
+        Err(TreeStartError::Target(TreeFailure::Root(RootError::Overlap)))
+    );
+    fs::rename(&fixture.source, fixture.root.join("moved")).unwrap();
+    mkdir(&fixture.source).unwrap();
+    assert_eq!(
+        fixture.execute(&manifest, false),
+        Err(TreeStartError::Target(TreeFailure::Root(RootError::Mismatch)))
+    );
+    assert!(!fixture.target.join("copy").exists());
 }
