@@ -63,6 +63,22 @@ fn private_directory(file: &File) -> Result<rustix::fs::Stat, ProviderError> {
 }
 
 impl MacDestination {
+    pub(crate) fn open_published(
+        &self,
+        parent: &ObjectKey,
+        name: &DestinationName,
+    ) -> Result<crate::checked_source::CheckedSource, ProviderError> {
+        if parent != &self.root {
+            return Err(ProviderError::Unauthorized);
+        }
+        crate::name_policy::collision_key(name.as_str()).map_err(|_| ProviderError::InvalidRequest)?;
+        let root = crate::confined_macos::ConfinedRoot::from_directory(
+            self.directory.try_clone().map_err(|_| ProviderError::Io)?,
+        )?;
+        let path = crate::relative_path::RelativeFilePath::new(&[name.as_str()])?;
+        root.open_checked(&path)
+    }
+
     /// Both handles must be explicitly authorized. The staging directory must
     /// be distinct, on the same filesystem, owned by this effective user and
     /// private (including ACLs). The caller must ensure ACL privacy and that

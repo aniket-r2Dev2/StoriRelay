@@ -168,7 +168,7 @@ fn copies_nested_siblings_empty_directories_and_files() {
         report
             .completed
             .iter()
-            .filter(|c| matches!(c, Completion::File(r) if r.evidence == CommitEvidence::LocalOnly))
+            .filter(|c| matches!(c, Completion::File(r) if r.transfer().evidence == CommitEvidence::LocalOnly))
             .count(),
         3
     );

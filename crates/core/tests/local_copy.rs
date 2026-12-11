@@ -182,7 +182,7 @@ fn copies_nested_and_empty_files_with_verified_receipts() {
         report
             .completed
             .iter()
-            .all(|r| r.evidence == CommitEvidence::LocalOnly)
+            .all(|r| r.transfer().evidence == CommitEvidence::LocalOnly)
     );
     assert_eq!(fs::read(fixture.target("copy")).unwrap(), data);
     assert_eq!(
