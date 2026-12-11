@@ -346,8 +346,7 @@ fn batch_rejects_unicode_collisions_before_transfer() {
         ("Ｆｉｌｅ", "file"),
     ] {
         assert_eq!(
-            CopyBatch::new(vec![item(&["a"], a, 1), item(&["b"], b, 1)], 2)
-                .unwrap_err(),
+            CopyBatch::new(vec![item(&["a"], a, 1), item(&["b"], b, 1)], 2).unwrap_err(),
             PlanError::DestinationCollision { index: 1 }
         );
     }

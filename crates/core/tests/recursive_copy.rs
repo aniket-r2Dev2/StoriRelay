@@ -453,7 +453,10 @@ fn copies_international_tree_without_rewriting_discovered_paths() {
     assert_eq!(report.completed_bytes, 12);
     assert_eq!(report.completed.len(), 4);
     let copy = fixture.target.join("copy");
-    assert_eq!(fs::read(copy.join("資料").join(filename)).unwrap(), b"unicode");
+    assert_eq!(
+        fs::read(copy.join("資料").join(filename)).unwrap(),
+        b"unicode"
+    );
     assert_eq!(fs::read(copy.join("नमस्ते.txt")).unwrap(), b"hello");
     assert!(copy.join("資料/空").is_dir());
     assert_eq!(fs::read(dir.join(filename)).unwrap(), b"unicode");

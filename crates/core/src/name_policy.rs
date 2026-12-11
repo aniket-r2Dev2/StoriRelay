@@ -39,8 +39,13 @@ pub fn collision_key(name: &str) -> Result<String, UnsafeName> {
     // composed/decomposed forms, width variants and multi-character folds.
     // Uppercase then fold again conservatively catches extra simple uppercase
     // equivalences (for example dotless i) used by some filesystems.
-    let key: String = name.nfkc().default_case_fold()
-        .flat_map(char::to_uppercase).default_case_fold().nfkc().collect();
+    let key: String = name
+        .nfkc()
+        .default_case_fold()
+        .flat_map(char::to_uppercase)
+        .default_case_fold()
+        .nfkc()
+        .collect();
     if !crate::portable_segment(&key) || key.contains('~') || key.chars().any(ambiguous) {
         return Err(UnsafeName);
     }

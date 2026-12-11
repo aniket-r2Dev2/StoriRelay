@@ -349,7 +349,10 @@ fn refuses_foreign_roots_disabled_discovery_and_provider_errors() {
 #[test]
 fn preserves_unicode_spelling_and_rejects_cross_page_collision() {
     let manifest = build_manifest(&fake("unicode"), &key("root"), limits()).unwrap();
-    assert_eq!(manifest.entries()[0].path.as_path(), std::path::Path::new("résumé"));
+    assert_eq!(
+        manifest.entries()[0].path.as_path(),
+        std::path::Path::new("résumé")
+    );
     assert_eq!(
         build_manifest(&fake("unicode-collision"), &key("root"), limits()),
         Err(ManifestError::NameCollision)

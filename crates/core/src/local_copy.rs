@@ -61,7 +61,8 @@ impl CopyBatch {
         let mut bytes = 0u64;
         for (index, item) in items.iter().enumerate() {
             let name = item.destination.as_str();
-            let key = collision_key(name).map_err(|_| PlanError::UnsafeDestinationName { index })?;
+            let key =
+                collision_key(name).map_err(|_| PlanError::UnsafeDestinationName { index })?;
             if !names.insert(key) {
                 return Err(PlanError::DestinationCollision { index });
             }

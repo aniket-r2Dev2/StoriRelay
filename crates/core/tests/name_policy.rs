@@ -18,7 +18,14 @@ fn equivalent_unicode_spellings_share_a_key() {
 
 #[test]
 fn accepts_distinct_international_names() {
-    for name in ["日本語.txt", "नमस्ते.txt", "résumé.pdf", "文件", "📚.txt", "العربية"] {
+    for name in [
+        "日本語.txt",
+        "नमस्ते.txt",
+        "résumé.pdf",
+        "文件",
+        "📚.txt",
+        "العربية",
+    ] {
         assert!(collision_key(name).is_ok(), "{name}");
     }
     assert_ne!(collision_key("resume"), collision_key("résumé"));
@@ -28,10 +35,25 @@ fn accepts_distinct_international_names() {
 #[test]
 fn rejects_ambiguous_unsafe_and_overlong_names() {
     for name in [
-        "", ".", "..", "CON.txt", "ＣＯＮ.txt", "COM¹", "ＣＯＭ１.txt",
-        "x／y", "x＼y", "x：y", "x．", "x\u{a0}", "file~1",
-        "file～1", "a\u{202e}txt", "a\u{200b}", "a\u{fe0f}",
-        &"a".repeat(256), &"é".repeat(86),
+        "",
+        ".",
+        "..",
+        "CON.txt",
+        "ＣＯＮ.txt",
+        "COM¹",
+        "ＣＯＭ１.txt",
+        "x／y",
+        "x＼y",
+        "x：y",
+        "x．",
+        "x\u{a0}",
+        "file~1",
+        "file～1",
+        "a\u{202e}txt",
+        "a\u{200b}",
+        "a\u{fe0f}",
+        &"a".repeat(256),
+        &"é".repeat(86),
     ] {
         assert_eq!(collision_key(name), Err(UnsafeName), "{name}");
     }
