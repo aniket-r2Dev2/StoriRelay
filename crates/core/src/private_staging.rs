@@ -32,6 +32,8 @@ pub enum StagingError {
 pub struct PrivateStaging {
     directory: File,
     witness: RootWitness,
+    // Keep the cooperative lease alive while using any cloned directory handle.
+    _lease: File,
 }
 
 impl PrivateStaging {
@@ -40,6 +42,8 @@ impl PrivateStaging {
     }
 
     /// Revalidate the pinned path and privacy before handing off a duplicate.
+    /// Keep this session alive until every clone and adapter has finished.
+    /// An unlocked lease is only a recovery candidate, not proof of inactivity.
     pub fn try_clone_handle(&self) -> Result<File, StagingError> {
         self.witness
             .check_handle(&self.directory)
@@ -132,7 +136,8 @@ pub fn provision(
         private_directory(&directory).map_err(|_| StagingError::AfterCreate)?;
         validate_disjoint(&[&source.root, &witness, &target_witness])
             .map_err(|_| StagingError::AfterCreate)?;
-        return Ok(PrivateStaging { directory, witness });
+        let lease = crate::staging_recovery::create_lease(&directory).map_err(|_| StagingError::AfterCreate)?;
+        return Ok(PrivateStaging { directory, witness, _lease: lease });
     }
     Err(StagingError::Exhausted)
 }
