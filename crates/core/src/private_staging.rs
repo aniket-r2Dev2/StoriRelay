@@ -136,8 +136,13 @@ pub fn provision(
         private_directory(&directory).map_err(|_| StagingError::AfterCreate)?;
         validate_disjoint(&[&source.root, &witness, &target_witness])
             .map_err(|_| StagingError::AfterCreate)?;
-        let lease = crate::staging_recovery::create_lease(&directory).map_err(|_| StagingError::AfterCreate)?;
-        return Ok(PrivateStaging { directory, witness, _lease: lease });
+        let lease = crate::staging_recovery::create_lease(&directory)
+            .map_err(|_| StagingError::AfterCreate)?;
+        return Ok(PrivateStaging {
+            directory,
+            witness,
+            _lease: lease,
+        });
     }
     Err(StagingError::Exhausted)
 }

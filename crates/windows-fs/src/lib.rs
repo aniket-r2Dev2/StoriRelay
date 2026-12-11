@@ -459,7 +459,13 @@ fn create_directory_impl(parent: &File, name: &str, private: bool) -> io::Result
 /// Permit existing directory handles, but not delete sharing.
 pub fn open_private_session(parent: &File, name: &str) -> io::Result<File> {
     validate_private_directory(parent)?;
-    let file = open_component_with(parent, name, true, privacy::SECURITY_READ, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
+    let file = open_component_with(
+        parent,
+        name,
+        true,
+        privacy::SECURITY_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )?;
     validate_private_directory(&file)?;
     if directory_identity(parent)?.0 != directory_identity(&file)?.0 {
         return Err(denied());

@@ -5,8 +5,8 @@ use crate::directory::DirectoryParent;
 use crate::provider_io::ProviderError;
 use crate::root_identity::{RootError, RootWitness};
 use std::fs::{self, File};
-use std::path::Path;
 use std::io;
+use std::path::Path;
 
 pub(crate) const LEASE_NAME: &str = ".storirelay-lease-v1";
 pub const MAX_INVENTORY_ENTRIES: usize = 20_000;
@@ -47,15 +47,26 @@ pub struct RecoveryReport {
 }
 
 fn generated(name: &str, prefix: &str) -> bool {
-    let Some(suffix) = name.strip_prefix(prefix) else { return false; };
-    let Some((pid, counter)) = suffix.split_once('-') else { return false; };
-    !pid.is_empty() && pid.parse::<u32>().is_ok_and(|p| p > 0 && p.to_string() == pid)
+    let Some(suffix) = name.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some((pid, counter)) = suffix.split_once('-') else {
+        return false;
+    };
+    !pid.is_empty()
+        && pid
+            .parse::<u32>()
+            .is_ok_and(|p| p > 0 && p.to_string() == pid)
         && counter.len() == 16
-        && counter.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && counter
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn spend(remaining: &mut usize) -> Result<(), RecoveryError> {
-    *remaining = remaining.checked_sub(1).ok_or(RecoveryError::LimitExceeded)?;
+    *remaining = remaining
+        .checked_sub(1)
+        .ok_or(RecoveryError::LimitExceeded)?;
     Ok(())
 }
 
@@ -81,12 +92,18 @@ pub fn inventory(
     root.check_handle(&handle).map_err(RecoveryError::Root)?;
     native::private_directory(&handle).map_err(|_| RecoveryError::Unauthorized)?;
     let mut remaining = max_entries;
-    let mut report = RecoveryReport { sessions: Vec::new(), unrelated_entries: 0 };
+    let mut report = RecoveryReport {
+        sessions: Vec::new(),
+        unrelated_entries: 0,
+    };
     for item in fs::read_dir(root.path()).map_err(|_| RecoveryError::Io)? {
         spend(&mut remaining)?;
         let item = item.map_err(|_| RecoveryError::Io)?;
         let name = item.file_name();
-        let Some(name) = name.to_str().filter(|n| generated(n, ".storirelay-session-")) else {
+        let Some(name) = name
+            .to_str()
+            .filter(|n| generated(n, ".storirelay-session-"))
+        else {
             report.unrelated_entries += 1;
             continue;
         };
@@ -112,11 +129,16 @@ pub fn inventory(
     }
     root.check_handle(&handle).map_err(RecoveryError::Root)?;
     native::private_directory(&handle).map_err(|_| RecoveryError::Unauthorized)?;
-    report.sessions.sort_by(|a,b| a.name.cmp(&b.name));
+    report.sessions.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(report)
 }
 
-fn inspect(parent: &File, root: &Path, session: &mut SessionReport, remaining: &mut usize) -> Result<(), RecoveryError> {
+fn inspect(
+    parent: &File,
+    root: &Path,
+    session: &mut SessionReport,
+    remaining: &mut usize,
+) -> Result<(), RecoveryError> {
     let dir = native::open_session(parent, &session.name).map_err(|_| RecoveryError::Io)?;
     let witness = RootWitness::capture(&root.join(&session.name)).map_err(RecoveryError::Root)?;
     witness.check_handle(&dir).map_err(RecoveryError::Root)?;
@@ -136,16 +158,22 @@ fn inspect(parent: &File, root: &Path, session: &mut SessionReport, remaining: &
         spend(remaining)?;
         let item = item.map_err(|_| RecoveryError::Io)?;
         let name = item.file_name();
-        if name == LEASE_NAME { continue; }
+        if name == LEASE_NAME {
+            continue;
+        }
         let Some(name) = name.to_str().filter(|n| generated(n, ".storirelay-")) else {
             session.unclassified_entries += 1;
             continue;
         };
-        let size = native::open_remnant(&dir, name).and_then(|file| file.metadata().map(|m| m.len()));
+        let size =
+            native::open_remnant(&dir, name).and_then(|file| file.metadata().map(|m| m.len()));
         match size {
             Ok(bytes) => {
                 session.private_files += 1;
-                session.private_bytes = session.private_bytes.checked_add(bytes).ok_or(RecoveryError::LimitExceeded)?;
+                session.private_bytes = session
+                    .private_bytes
+                    .checked_add(bytes)
+                    .ok_or(RecoveryError::LimitExceeded)?;
             }
             Err(_) => session.unclassified_entries += 1,
         }
@@ -162,17 +190,30 @@ fn inspect(parent: &File, root: &Path, session: &mut SessionReport, remaining: &
 #[cfg(target_os = "macos")]
 mod native {
     use super::{File, LEASE_NAME, io};
-    use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags, flock, fstat, openat, statat};
-    fn denied() -> io::Error { io::ErrorKind::PermissionDenied.into() }
+    use rustix::fs::{
+        AtFlags, FileType, FlockOperation, Mode, OFlags, flock, fstat, openat, statat,
+    };
+    fn denied() -> io::Error {
+        io::ErrorKind::PermissionDenied.into()
+    }
 
     pub(super) fn private_directory(file: &File) -> io::Result<()> {
-        crate::destination_macos::private_directory(file).map(|_| ()).map_err(|_| denied())
+        crate::destination_macos::private_directory(file)
+            .map(|_| ())
+            .map_err(|_| denied())
     }
 
     pub(super) fn open_session(parent: &File, name: &str) -> io::Result<File> {
-        let file = File::from(openat(parent, name, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?);
+        let file = File::from(openat(
+            parent,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
         private_directory(&file)?;
-        if fstat(parent)?.st_dev != fstat(&file)?.st_dev { return Err(denied()); }
+        if fstat(parent)?.st_dev != fstat(&file)?.st_dev {
+            return Err(denied());
+        }
         Ok(file)
     }
 
@@ -180,26 +221,41 @@ mod native {
         let named = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let opened = fstat(file)?;
         if FileType::from_raw_mode(opened.st_mode) != FileType::RegularFile
-            || opened.st_nlink != 1 || opened.st_mode & 0o777 != 0o600
+            || opened.st_nlink != 1
+            || opened.st_mode & 0o777 != 0o600
             || opened.st_uid != rustix::process::geteuid().as_raw()
             || opened.st_dev != fstat(parent)?.st_dev
             || (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)
-        { return Err(denied()); }
+        {
+            return Err(denied());
+        }
         storirelay_macos_fs::require_no_acl(file)?;
         Ok(())
     }
 
     pub(super) fn open_remnant(parent: &File, name: &str) -> io::Result<File> {
         let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile { return Err(denied()); }
-        let file = File::from(openat(parent, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?);
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+            return Err(denied());
+        }
+        let file = File::from(openat(
+            parent,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
         validate_file(parent, name, &file)?;
         Ok(file)
     }
 
     pub(super) fn create_lease(parent: &File) -> io::Result<File> {
         private_directory(parent)?;
-        let file = File::from(openat(parent, LEASE_NAME, OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)?);
+        let file = File::from(openat(
+            parent,
+            LEASE_NAME,
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?);
         validate_file(parent, LEASE_NAME, &file)?;
         flock(&file, FlockOperation::NonBlockingLockExclusive)?;
         file.sync_all()?;
