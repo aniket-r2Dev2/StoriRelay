@@ -36,9 +36,13 @@ impl PrivateStaging {
 
     /// Revalidate the pinned path and privacy before handing off a duplicate.
     pub fn try_clone_handle(&self) -> Result<File, StagingError> {
-        self.witness.check_handle(&self.directory).map_err(StagingError::Root)?;
+        self.witness
+            .check_handle(&self.directory)
+            .map_err(StagingError::Root)?;
         private_directory(&self.directory).map_err(StagingError::Permissions)?;
-        self.directory.try_clone().map_err(|_| StagingError::Permissions(ProviderError::Io))
+        self.directory
+            .try_clone()
+            .map_err(|_| StagingError::Permissions(ProviderError::Io))
     }
 }
 
@@ -55,11 +59,16 @@ pub fn provision(
 ) -> Result<PrivateStaging, StagingError> {
     let parent_witness = RootWitness::capture(parent_path).map_err(StagingError::Root)?;
     let parent_handle = parent.try_clone_handle().map_err(StagingError::Directory)?;
-    parent_witness.check_handle(&parent_handle).map_err(StagingError::Root)?;
+    parent_witness
+        .check_handle(&parent_handle)
+        .map_err(StagingError::Root)?;
     let target_witness = RootWitness::capture(target_path).map_err(StagingError::Root)?;
     let target_handle = target.try_clone_handle().map_err(StagingError::Directory)?;
-    target_witness.check_handle(&target_handle).map_err(StagingError::Root)?;
-    validate_disjoint(&[&source.root, &parent_witness, &target_witness]).map_err(StagingError::Root)?;
+    target_witness
+        .check_handle(&target_handle)
+        .map_err(StagingError::Root)?;
+    validate_disjoint(&[&source.root, &parent_witness, &target_witness])
+        .map_err(StagingError::Root)?;
     let private = private_directory(&parent_handle).map_err(StagingError::Permissions)?;
     let target_stat = rustix::fs::fstat(&target_handle)
         .map_err(|_| StagingError::Permissions(ProviderError::Io))?;
@@ -67,21 +76,32 @@ pub fn provision(
         return Err(StagingError::DifferentFilesystem);
     }
     for _ in 0..64 {
-        let name = format!(".storirelay-session-{}-{:016x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!(
+            ".storirelay-session-{}-{:016x}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
         let name = DestinationName::new(name).map_err(|_| StagingError::Exhausted)?;
-        parent_witness.check_handle(&parent_handle).map_err(StagingError::Root)?;
+        parent_witness
+            .check_handle(&parent_handle)
+            .map_err(StagingError::Root)?;
         private_directory(&parent_handle).map_err(StagingError::Permissions)?;
         let child = match parent.create_child(&name) {
             Ok(child) => child,
             Err(DirectoryError::Conflict) => continue,
             Err(error) => return Err(StagingError::Directory(error)),
         };
-        let directory = child.try_clone_handle().map_err(|_| StagingError::AfterCreate)?;
+        let directory = child
+            .try_clone_handle()
+            .map_err(|_| StagingError::AfterCreate)?;
         let path: PathBuf = parent_witness.path().join(name.as_str());
         let witness = RootWitness::capture(&path).map_err(|_| StagingError::AfterCreate)?;
-        witness.check_handle(&directory).map_err(|_| StagingError::AfterCreate)?;
+        witness
+            .check_handle(&directory)
+            .map_err(|_| StagingError::AfterCreate)?;
         private_directory(&directory).map_err(|_| StagingError::AfterCreate)?;
-        validate_disjoint(&[&source.root, &witness, &target_witness]).map_err(|_| StagingError::AfterCreate)?;
+        validate_disjoint(&[&source.root, &witness, &target_witness])
+            .map_err(|_| StagingError::AfterCreate)?;
         return Ok(PrivateStaging { directory, witness });
     }
     Err(StagingError::Exhausted)
