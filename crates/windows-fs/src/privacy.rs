@@ -104,8 +104,8 @@ fn with_user<T>(f: impl FnOnce(Ptr) -> io::Result<T>) -> io::Result<T> {
 
 pub(super) struct PrivateDescriptor(LocalAllocation);
 impl PrivateDescriptor {
-    pub(super) fn as_ptr(&self) -> Ptr {
-        self.0.0
+    pub(super) fn as_ptr(&self) -> *const windows_sys::Win32::Security::SECURITY_DESCRIPTOR {
+        self.0.0.cast()
     }
 }
 
