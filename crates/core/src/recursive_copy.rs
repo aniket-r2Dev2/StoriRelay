@@ -132,16 +132,25 @@ fn check_roots(
     manifest: &LocalManifest,
 ) -> Result<(), TreeFailure> {
     let source_root = &manifest.root;
-    source_root.check_handle(source.root_handle()).map_err(TreeFailure::Root)?;
+    source_root
+        .check_handle(source.root_handle())
+        .map_err(TreeFailure::Root)?;
     let destination = RootWitness::capture(target.parent_path).map_err(TreeFailure::Root)?;
-    let handle = target.parent.try_clone_handle().map_err(TreeFailure::Directory)?;
-    destination.check_handle(&handle).map_err(TreeFailure::Root)?;
+    let handle = target
+        .parent
+        .try_clone_handle()
+        .map_err(TreeFailure::Directory)?;
+    destination
+        .check_handle(&handle)
+        .map_err(TreeFailure::Root)?;
     #[cfg(target_os = "linux")]
     let roots = [&manifest.root, &destination];
     #[cfg(any(target_os = "macos", windows))]
     let staging = RootWitness::capture(target.staging_path).map_err(TreeFailure::Root)?;
     #[cfg(any(target_os = "macos", windows))]
-    staging.check_handle(target.staging).map_err(TreeFailure::Root)?;
+    staging
+        .check_handle(target.staging)
+        .map_err(TreeFailure::Root)?;
     #[cfg(any(target_os = "macos", windows))]
     let roots = [&manifest.root, &destination, &staging];
     validate_disjoint(&roots).map_err(TreeFailure::Root)

@@ -10,10 +10,10 @@ use storirelay_core::local_manifest::LocalManifest;
 use storirelay_core::manifest::ManifestLimits;
 use storirelay_core::provider::{OpaqueId, ProviderInstanceId};
 use storirelay_core::provider_io::{CommitEvidence, DestinationName};
-use storirelay_core::root_identity::RootError;
 use storirelay_core::recursive_copy::{
     Completion, TreeFailure, TreeReport, TreeStartError, TreeTarget, execute_tree,
 };
+use storirelay_core::root_identity::RootError;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -82,10 +82,15 @@ impl Fixture {
                 page_size: NonZeroUsize::new(2).unwrap(),
                 bytes: 1_000_000,
             },
-        ).unwrap()
+        )
+        .unwrap()
     }
 
-    fn execute(&self, manifest: &LocalManifest, cancel: bool) -> Result<TreeReport, TreeStartError> {
+    fn execute(
+        &self,
+        manifest: &LocalManifest,
+        cancel: bool,
+    ) -> Result<TreeReport, TreeStartError> {
         let source = LocalSource::from_directory(open_directory(&self.source)).unwrap();
         let parent = DirectoryParent::from_directory(open_directory(&self.target)).unwrap();
         #[cfg(any(target_os = "macos", windows))]
@@ -314,7 +319,9 @@ fn rejects_equal_and_nested_source_destination_roots() {
                 #[cfg(any(target_os = "macos", windows))]
                 &fixture.staging,
             ),
-            Err(TreeStartError::Target(TreeFailure::Root(RootError::Overlap)))
+            Err(TreeStartError::Target(TreeFailure::Root(
+                RootError::Overlap
+            )))
         );
         assert!(!target.join("copy").exists());
     }
@@ -337,7 +344,9 @@ fn rejects_manifest_from_different_root_even_with_equal_file_size() {
             #[cfg(any(target_os = "macos", windows))]
             &fixture.staging,
         ),
-        Err(TreeStartError::Target(TreeFailure::Root(RootError::Mismatch)))
+        Err(TreeStartError::Target(TreeFailure::Root(
+            RootError::Mismatch
+        )))
     );
     assert!(!fixture.target.join("copy").exists());
 }
@@ -357,7 +366,9 @@ fn rejects_destination_path_witness_for_wrong_handle() {
             #[cfg(any(target_os = "macos", windows))]
             &fixture.staging,
         ),
-        Err(TreeStartError::Target(TreeFailure::Root(RootError::Mismatch)))
+        Err(TreeStartError::Target(TreeFailure::Root(
+            RootError::Mismatch
+        )))
     );
     assert!(!fixture.target.join("copy").exists());
     assert!(!other.join("copy").exists());
@@ -372,7 +383,13 @@ fn rejects_staging_inside_either_tree_or_equal_to_root() {
     mkdir(&source_child).unwrap();
     mkdir(&target_child).unwrap();
     let manifest = fixture.manifest();
-    for staging in [&fixture.source, &fixture.target, &source_child, &target_child, &fixture.root] {
+    for staging in [
+        &fixture.source,
+        &fixture.target,
+        &source_child,
+        &target_child,
+        &fixture.root,
+    ] {
         assert_eq!(
             execute_with_roots(
                 &manifest,
@@ -381,7 +398,9 @@ fn rejects_staging_inside_either_tree_or_equal_to_root() {
                 &fixture.target,
                 staging,
             ),
-            Err(TreeStartError::Target(TreeFailure::Root(RootError::Overlap)))
+            Err(TreeStartError::Target(TreeFailure::Root(
+                RootError::Overlap
+            )))
         );
         assert!(!fixture.target.join("copy").exists());
     }
@@ -404,13 +423,17 @@ fn rejects_alias_witness_and_replaced_source_root() {
             #[cfg(target_os = "macos")]
             &fixture.staging,
         ),
-        Err(TreeStartError::Target(TreeFailure::Root(RootError::Overlap)))
+        Err(TreeStartError::Target(TreeFailure::Root(
+            RootError::Overlap
+        )))
     );
     fs::rename(&fixture.source, fixture.root.join("moved")).unwrap();
     mkdir(&fixture.source).unwrap();
     assert_eq!(
         fixture.execute(&manifest, false),
-        Err(TreeStartError::Target(TreeFailure::Root(RootError::Mismatch)))
+        Err(TreeStartError::Target(TreeFailure::Root(
+            RootError::Mismatch
+        )))
     );
     assert!(!fixture.target.join("copy").exists());
 }

@@ -29,8 +29,8 @@ fn identity(file: &File) -> Result<Identity, RootError> {
 
 #[cfg(windows)]
 fn identity(file: &File) -> Result<Identity, RootError> {
-    let (volume, index) = storirelay_windows_fs::directory_identity(file)
-        .map_err(|_| RootError::Unavailable)?;
+    let (volume, index) =
+        storirelay_windows_fs::directory_identity(file).map_err(|_| RootError::Unavailable)?;
     if index == 0 {
         return Err(RootError::Unsupported);
     }
@@ -46,7 +46,8 @@ fn open_directory(path: &Path) -> Result<File, RootError> {
             | rustix::fs::OFlags::NOFOLLOW
             | rustix::fs::OFlags::CLOEXEC,
         rustix::fs::Mode::empty(),
-    ).map_err(|_| RootError::Unavailable)?;
+    )
+    .map_err(|_| RootError::Unavailable)?;
     Ok(File::from(fd))
 }
 
@@ -141,7 +142,10 @@ impl RootWitness {
 /// Compare opened root identities with every canonical ancestor of each root.
 /// Common ancestors are allowed; one root being an ancestor of another is not.
 pub(crate) fn validate_disjoint(roots: &[&RootWitness]) -> Result<(), RootError> {
-    let chains = roots.iter().map(|root| root.ancestors()).collect::<Result<Vec<_>, _>>()?;
+    let chains = roots
+        .iter()
+        .map(|root| root.ancestors())
+        .collect::<Result<Vec<_>, _>>()?;
     for (i, root) in roots.iter().enumerate() {
         for (j, chain) in chains.iter().enumerate() {
             if i != j && chain.contains(&root.id) {
