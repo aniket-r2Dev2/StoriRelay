@@ -1,0 +1,218 @@
+//! Internal recursive copy into an exclusively created destination subtree.
+//! Caller must authorize disjoint source, destination and private staging roots.
+
+use crate::directory::{DirectoryError, DirectoryParent};
+use crate::local_copy::{
+    CopyBatch, CopyFailure, CopyItem, LocalDestination, LocalSource, PlanError, execute_batch,
+};
+use crate::manifest::{Manifest, ManifestKind};
+use crate::provider::{ObjectKey, OpaqueId, ProviderInstanceId};
+use crate::provider_io::{DestinationName, ProviderError};
+use crate::transfer::TransferReceipt;
+#[cfg(any(target_os = "macos", windows))]
+use std::fs::File;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Authorized destination context. The namespace must be fresh for this run.
+/// The caller must ensure all three roots are disjoint, on supported trusted
+/// local filesystems, with private staging ACLs and no hostile namespace changes.
+pub struct TreeTarget<'a> {
+    pub parent: &'a DirectoryParent,
+    pub instance: ProviderInstanceId,
+    #[cfg(any(target_os = "macos", windows))]
+    pub staging: &'a File,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeFailure {
+    Cancelled,
+    InvalidManifest,
+    UnsupportedRevision,
+    Directory(DirectoryError),
+    Adapter(ProviderError),
+    Copy(CopyFailure),
+    Plan(PlanError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeStartError {
+    Preflight { index: usize, failure: TreeFailure },
+    Target(TreeFailure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completion {
+    Directory,
+    File(TransferReceipt),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeStop {
+    pub index: usize,
+    pub failure: TreeFailure,
+}
+
+/// A contiguous prefix of manifest entries, in manifest order.
+/// The new top-level directory exists if this report is returned.
+/// No automatic rollback or retry, even on an uncertain outcome.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TreeReport {
+    pub completed: Vec<Completion>,
+    pub completed_bytes: u64,
+    pub stopped: Option<TreeStop>,
+}
+
+fn key(target: &TreeTarget<'_>, index: usize) -> ObjectKey {
+    ObjectKey {
+        provider: target.instance.clone(),
+        object: OpaqueId::new(format!("tree-directory-{index}")).expect("generated identifier"),
+    }
+}
+
+fn adapter(
+    target: &TreeTarget<'_>,
+    parent: &DirectoryParent,
+    key: ObjectKey,
+) -> Result<LocalDestination, TreeFailure> {
+    let handle = parent.try_clone_handle().map_err(TreeFailure::Directory)?;
+    #[cfg(target_os = "linux")]
+    let result = {
+        let _ = target;
+        LocalDestination::from_directory(handle, key)
+    };
+    #[cfg(any(target_os = "macos", windows))]
+    let result = LocalDestination::from_directories(
+        handle,
+        target
+            .staging
+            .try_clone()
+            .map_err(|_| TreeFailure::Adapter(ProviderError::Io))?,
+        key,
+    );
+    result.map_err(TreeFailure::Adapter)
+}
+
+fn preflight(
+    source: &LocalSource,
+    manifest: &Manifest,
+    cancel: &AtomicBool,
+) -> Result<(), TreeStartError> {
+    for (index, entry) in manifest.entries().iter().enumerate() {
+        let failed = |failure| TreeStartError::Preflight { index, failure };
+        if cancel.load(Ordering::Acquire) {
+            return Err(failed(TreeFailure::Cancelled));
+        }
+        // Local discovery has no durable revision. Do not silently ignore a
+        // version from another provider that cannot be enforced by this route.
+        if entry.revision.version.is_some() {
+            return Err(failed(TreeFailure::UnsupportedRevision));
+        }
+        if let ManifestKind::File { bytes } = entry.kind {
+            let input = source
+                .open_checked(&entry.path)
+                .map_err(|e| failed(TreeFailure::Copy(CopyFailure::Source(e))))?;
+            if input.expected_bytes() != bytes {
+                return Err(failed(TreeFailure::Copy(CopyFailure::SourceSizeChanged)));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copy a reviewed local manifest into a fresh child folder. Never merge into
+/// an existing tree. Validate every file size before the first destination
+/// mutation, then recheck on transfer. This is not a frozen source snapshot:
+/// the caller binds the manifest to its authorized source and ensures disjoint
+/// roots. Empty-directory entries are advisory; content and remote durability
+/// are not established. Only staged integrity is verified.
+pub fn execute_tree(
+    source: &LocalSource,
+    target: &TreeTarget<'_>,
+    folder: &DestinationName,
+    manifest: &Manifest,
+    cancel: &AtomicBool,
+) -> Result<TreeReport, TreeStartError> {
+    preflight(source, manifest, cancel)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(TreeStartError::Target(TreeFailure::Cancelled));
+    }
+    // Validate the native staging context before creating any directory.
+    adapter(target, target.parent, key(target, 0)).map_err(TreeStartError::Target)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(TreeStartError::Target(TreeFailure::Cancelled));
+    }
+    let root = target
+        .parent
+        .create_child(folder)
+        .map_err(|e| TreeStartError::Target(TreeFailure::Directory(e)))?;
+    let mut stack = vec![(PathBuf::new(), root, 0usize)];
+    let mut report = TreeReport {
+        completed: Vec::with_capacity(manifest.entries().len()),
+        completed_bytes: 0,
+        stopped: None,
+    };
+    for (index, entry) in manifest.entries().iter().enumerate() {
+        let result = (|| {
+            if cancel.load(Ordering::Acquire) {
+                return Err(TreeFailure::Cancelled);
+            }
+            let path = entry.path.as_path();
+            let parent_path = path.parent().ok_or(TreeFailure::InvalidManifest)?;
+            // Retain only the active ancestor chain, not one handle per entry.
+            while stack.last().is_some_and(|(p, _, _)| p != parent_path) {
+                stack.pop();
+            }
+            let (_, parent, parent_index) = stack.last().ok_or(TreeFailure::InvalidManifest)?;
+            let name = path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .ok_or(TreeFailure::InvalidManifest)?;
+            let name = DestinationName::new(name).map_err(|_| TreeFailure::InvalidManifest)?;
+            match entry.kind {
+                ManifestKind::Directory => {
+                    let child = parent.create_child(&name).map_err(TreeFailure::Directory)?;
+                    stack.push((path.to_path_buf(), child, index + 1));
+                    Ok(Completion::Directory)
+                }
+                ManifestKind::File { bytes } => {
+                    let parent_key = key(target, *parent_index);
+                    let destination = adapter(target, parent, parent_key.clone())?;
+                    let batch = CopyBatch::new(
+                        vec![CopyItem {
+                            source: entry.path.clone(),
+                            destination: name,
+                            expected_bytes: bytes,
+                            expected_sha256: None,
+                        }],
+                        bytes,
+                    )
+                    .map_err(TreeFailure::Plan)?;
+                    let mut result =
+                        execute_batch(source, &destination, &parent_key, &batch, cancel);
+                    if let Some(stopped) = result.stopped {
+                        return Err(TreeFailure::Copy(stopped.failure));
+                    }
+                    result
+                        .completed
+                        .pop()
+                        .map(Completion::File)
+                        .ok_or(TreeFailure::InvalidManifest)
+                }
+            }
+        })();
+        match result {
+            Ok(completion) => {
+                if let Completion::File(receipt) = completion {
+                    report.completed_bytes += receipt.bytes;
+                }
+                report.completed.push(completion);
+            }
+            Err(failure) => {
+                report.stopped = Some(TreeStop { index, failure });
+                break;
+            }
+        }
+    }
+    Ok(report)
+}
