@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Internal recursive copy execution into a fresh exclusive destination subtree with source preflight and prefix reports.
 - Native exclusive child-directory creation with authorized handles and conservative failure reporting.
 - Bounded recursive read-only migration manifests with empty directory preservation and malformed-tree rejection.
 - Unified native local copy batch execution with bounded reviewed mappings and stop-on-failure reports.

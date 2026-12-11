@@ -23,6 +23,8 @@ pub mod manifest;
 pub mod planner;
 pub mod provider;
 pub mod provider_io;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod recursive_copy;
 pub mod relative_path;
 pub mod transfer;
 
