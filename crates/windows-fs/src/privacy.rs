@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io;
 use std::os::windows::io::AsRawHandle;
-use std::ptr::{null_mut, addr_of};
+use std::ptr::{addr_of, null_mut};
 
 type Ptr = *mut c_void;
 const READ_CONTROL: u32 = 0x0002_0000;
@@ -33,10 +33,25 @@ struct AllowedAce {
 
 #[link(name = "advapi32")]
 unsafe extern "system" {
-    fn GetTokenInformation(token: Ptr, class: u32, buffer: Ptr, size: u32, needed: *mut u32) -> i32;
+    fn GetTokenInformation(token: Ptr, class: u32, buffer: Ptr, size: u32, needed: *mut u32)
+    -> i32;
     fn ConvertSidToStringSidW(sid: Ptr, text: *mut *mut u16) -> i32;
-    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: *const u16, revision: u32, descriptor: *mut Ptr, size: *mut u32) -> i32;
-    fn GetSecurityInfo(handle: Ptr, kind: u32, info: u32, owner: *mut Ptr, group: *mut Ptr, dacl: *mut *mut Acl, sacl: *mut *mut Acl, descriptor: *mut Ptr) -> u32;
+    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        text: *const u16,
+        revision: u32,
+        descriptor: *mut Ptr,
+        size: *mut u32,
+    ) -> i32;
+    fn GetSecurityInfo(
+        handle: Ptr,
+        kind: u32,
+        info: u32,
+        owner: *mut Ptr,
+        group: *mut Ptr,
+        dacl: *mut *mut Acl,
+        sacl: *mut *mut Acl,
+        descriptor: *mut Ptr,
+    ) -> u32;
     fn GetSecurityDescriptorControl(descriptor: Ptr, control: *mut u16, revision: *mut u32) -> i32;
     fn IsValidSecurityDescriptor(descriptor: Ptr) -> i32;
     fn IsValidAcl(acl: *mut Acl) -> i32;
@@ -69,8 +84,13 @@ fn with_user<T>(f: impl FnOnce(Ptr) -> io::Result<T>) -> io::Result<T> {
     // SAFETY: buffer is aligned, writable, and live until f returns.
     // TokenUser = 1, and the first pointer is valid only after success.
     let ok = unsafe {
-        GetTokenInformation((-4isize) as Ptr, 1, buffer.as_mut_ptr().cast(),
-            std::mem::size_of_val(&buffer) as u32, &mut needed)
+        GetTokenInformation(
+            (-4isize) as Ptr,
+            1,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut needed,
+        )
     };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -114,10 +134,20 @@ pub(super) fn descriptor() -> io::Result<PrivateDescriptor> {
         let sid_text = String::from_utf16(unsafe { std::slice::from_raw_parts(text, len) })
             .map_err(|_| super::denied())?;
         let sddl: Vec<u16> = format!("O:{sid_text}D:P(A;;FA;;;{sid_text})")
-            .encode_utf16().chain([0]).collect();
+            .encode_utf16()
+            .chain([0])
+            .collect();
         let mut result = null_mut();
         // SAFETY: SDDL is terminated and output pointer is writable.
-        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut result, null_mut()) } == 0 {
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                1,
+                &mut result,
+                null_mut(),
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         if result.is_null() {
@@ -137,7 +167,16 @@ pub(super) fn validate(file: &File) -> io::Result<()> {
         // SAFETY: valid file handle and writable output pointers. SE_FILE_OBJECT
         // = 1, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION = 5.
         let status = unsafe {
-            GetSecurityInfo(file.as_raw_handle(), 1, 5, &mut owner, null_mut(), &mut acl, null_mut(), &mut raw)
+            GetSecurityInfo(
+                file.as_raw_handle(),
+                1,
+                5,
+                &mut owner,
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut raw,
+            )
         };
         if status != 0 {
             return Err(io::Error::from_raw_os_error(status as i32));
@@ -153,7 +192,8 @@ pub(super) fn validate(file: &File) -> io::Result<()> {
             let mut revision = 0;
             if IsValidSecurityDescriptor(raw) == 0
                 || GetSecurityDescriptorControl(raw, &mut control, &mut revision) == 0
-                || control & (SE_DACL_PROTECTED | SE_DACL_PRESENT) != (SE_DACL_PROTECTED | SE_DACL_PRESENT)
+                || control & (SE_DACL_PROTECTED | SE_DACL_PRESENT)
+                    != (SE_DACL_PROTECTED | SE_DACL_PRESENT)
                 || EqualSid(owner, sid) == 0
                 || IsValidAcl(acl) == 0
                 || (*acl).count != 1

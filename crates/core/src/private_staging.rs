@@ -87,7 +87,11 @@ pub fn provision(
     }
     #[cfg(windows)]
     {
-        let volume = |file: &File| storirelay_windows_fs::directory_identity(file).map(|v| v.0).map_err(|_| StagingError::Permissions(ProviderError::Io));
+        let volume = |file: &File| {
+            storirelay_windows_fs::directory_identity(file)
+                .map(|v| v.0)
+                .map_err(|_| StagingError::Permissions(ProviderError::Io))
+        };
         if volume(&parent_handle)? != volume(&target_handle)? {
             return Err(StagingError::DifferentFilesystem);
         }
@@ -114,11 +118,12 @@ pub fn provision(
             .try_clone_handle()
             .map_err(|_| StagingError::AfterCreate)?;
         #[cfg(windows)]
-        let directory = match storirelay_windows_fs::create_private_directory(&parent_handle, name.as_str()) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err(StagingError::AfterCreate),
-        };
+        let directory =
+            match storirelay_windows_fs::create_private_directory(&parent_handle, name.as_str()) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return Err(StagingError::AfterCreate),
+            };
         let path: PathBuf = parent_witness.path().join(name.as_str());
         let witness = RootWitness::capture(&path).map_err(|_| StagingError::AfterCreate)?;
         witness

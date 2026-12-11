@@ -57,7 +57,13 @@ impl Fixture {
                         #[cfg(target_os = "macos")]
                         mkdir(&path).unwrap();
                         #[cfg(windows)]
-                        drop(storirelay_windows_fs::create_private_directory(&open_directory(&root), "private").unwrap());
+                        drop(
+                            storirelay_windows_fs::create_private_directory(
+                                &open_directory(&root),
+                                "private",
+                            )
+                            .unwrap(),
+                        );
                         path
                     };
                     return Self {

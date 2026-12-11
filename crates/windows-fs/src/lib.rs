@@ -240,7 +240,12 @@ pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
     let status = unsafe {
         NtCreateFile(
             &mut handle,
-            FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE | privacy::SECURITY_READ,
+            FILE_READ_DATA
+                | FILE_WRITE_DATA
+                | FILE_READ_ATTRIBUTES
+                | DELETE
+                | SYNCHRONIZE
+                | privacy::SECURITY_READ,
             &attributes,
             status_block.as_mut_ptr(),
             null(),
@@ -258,7 +263,12 @@ pub fn create_stage(staging: &File, name: &str) -> io::Result<File> {
     // SAFETY: successful synchronous creation returned an owned handle.
     let file = unsafe { File::from_raw_handle(handle) };
     match checked_info(&file, false) {
-        Ok(value) if value.dwVolumeSerialNumber == parent.dwVolumeSerialNumber && validate_private_stage(&file).is_ok() => Ok(file),
+        Ok(value)
+            if value.dwVolumeSerialNumber == parent.dwVolumeSerialNumber
+                && validate_private_stage(&file).is_ok() =>
+        {
+            Ok(file)
+        }
         _ => {
             delete_stage(&file)?;
             Err(denied())
@@ -369,7 +379,11 @@ pub fn create_private_directory(parent: &File, name: &str) -> io::Result<File> {
 }
 
 fn create_directory_impl(parent: &File, name: &str, private: bool) -> io::Result<File> {
-    let descriptor = if private { Some(privacy::descriptor()?) } else { None };
+    let descriptor = if private {
+        Some(privacy::descriptor()?)
+    } else {
+        None
+    };
     let root = checked_info(parent, true)?;
     if !valid_component(name) {
         return Err(invalid());
@@ -386,7 +400,9 @@ fn create_directory_impl(parent: &File, name: &str, private: bool) -> io::Result
         RootDirectory: parent.as_raw_handle(),
         ObjectName: &mut unicode,
         Attributes: OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
-        SecurityDescriptor: descriptor.as_ref().map_or(null_mut(), privacy::PrivateDescriptor::as_ptr),
+        SecurityDescriptor: descriptor
+            .as_ref()
+            .map_or(null_mut(), privacy::PrivateDescriptor::as_ptr),
         SecurityQualityOfService: null_mut(),
     };
     let mut status_block = MaybeUninit::<IO_STATUS_BLOCK>::zeroed();
