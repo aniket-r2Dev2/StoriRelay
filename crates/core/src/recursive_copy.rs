@@ -200,10 +200,10 @@ fn execute_tree_inner(
     check_roots(source, target, local).map_err(TreeStartError::Target)?;
     let manifest = local.manifest();
     if let Some(journal) = journal.as_deref_mut() {
-        if !journal
+        let matches = journal
             .matches_manifest(manifest, folder)
-            .map_err(|e| TreeStartError::Target(TreeFailure::Journal(e)))?
-        {
+            .map_err(|e| TreeStartError::Target(TreeFailure::Journal(e)))?;
+        if !matches {
             return Err(TreeStartError::Target(TreeFailure::InvalidManifest));
         }
     }
