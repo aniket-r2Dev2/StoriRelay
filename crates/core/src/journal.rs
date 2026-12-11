@@ -665,6 +665,87 @@ mod tests {
         }
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn synthetic_id(index: u8) -> [u8; 17] {
+        let mut id = [0; 17];
+        id[0] = 1;
+        id[1] = 9;
+        id[9] = index;
+        id
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn bound_root_rejects_mismatch_and_preserves_evidence() {
+        let fixture = Fixture::new();
+        let mut journal =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        let roots = NativeRoots {
+            source: synthetic_id(1),
+            destination_parent: synthetic_id(2),
+            staging: None,
+        };
+        let mut other = roots;
+        other.destination_parent = synthetic_id(4);
+        assert_eq!(journal.root_evidence().unwrap(), None);
+        journal.begin_bound_root(roots).unwrap();
+        assert_eq!(
+            journal.begin_bound_root(other),
+            Err(JournalError::InvalidTransition)
+        );
+        assert_eq!(
+            journal.record_bound_root(other, synthetic_id(3)),
+            Err(JournalError::InvalidTransition)
+        );
+        assert_eq!(
+            journal.record_bound_root(roots, roots.source),
+            Err(JournalError::InvalidRecord)
+        );
+        assert_eq!(journal.record_root(), Err(JournalError::InvalidTransition));
+        drop(journal);
+        let mut journal = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(
+            journal.root_evidence().unwrap(),
+            Some(RootEvidence {
+                roots,
+                created: None,
+            })
+        );
+        journal.record_bound_root(roots, synthetic_id(3)).unwrap();
+        drop(journal);
+        let journal = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(
+            journal.root_evidence().unwrap(),
+            Some(RootEvidence {
+                roots,
+                created: Some(synthetic_id(3)),
+            })
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn malformed_native_evidence_is_rejected_on_reopen() {
+        let fixture = Fixture::new();
+        let mut journal =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        let roots = NativeRoots {
+            source: synthetic_id(1),
+            destination_parent: synthetic_id(2),
+            staging: None,
+        };
+        journal.begin_bound_root(roots).unwrap();
+        journal
+            .db
+            .execute("UPDATE job SET native_roots=zeroblob(34)", [])
+            .unwrap();
+        drop(journal);
+        assert!(matches!(
+            Journal::open(&fixture.path()),
+            Err(JournalError::InvalidRecord)
+        ));
+    }
+
     #[test]
     fn root_intent_is_exclusive_and_survives_reopen() {
         let fixture = Fixture::new();
