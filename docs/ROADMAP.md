@@ -16,7 +16,7 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Windows handle-relative read primitive with reparse-point rejection and write/delete sharing restrictions; Linux and Windows best-effort source change detection.
 - [x] macOS 15.4+ handle-relative source-read primitive with native beneath-root and no-symlink resolution and shared checked reader tests.
 - [ ] Review macOS special-file races and mount semantics, durable source revision validation, concrete source/destination streaming adapters, manifest and SQLite journal.
-- [ ] Streaming local copy with no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory; post-publication destination verification.
+- [ ] Streaming local copy with no-overwrite commit, safe path confinement, Unicode/case collisions, source mutation, bounded disk and memory; broader filesystem and provider validation.
 - [ ] Retry, pause, cancel, resume, crash recovery and fault tests.
 - [ ] Native macOS sandbox folder authorization, bookmark persistence, iCloud sync evidence and two-device test.
 
@@ -29,7 +29,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Internal recursive execution into a fresh exclusive destination subtree, source-size preflight, bounded ancestor handles, verified batch transfers and prefix reports.
 - [x] Pinned local manifest root identity and pre-write source/destination/staging handle and canonical ancestor overlap checks for trusted quiescent local namespaces.
 - [x] Shared Unicode compatibility normalization and caseless filename comparison across manifest, batch, advisory planner and native destination validation; preserve original names and reject selected ambiguous characters.
-- [ ] Mount alias and concurrent namespace threat review, post-publication verification; review Unix mkdir/open races and Windows ACL inheritance; expand filesystem-specific Unicode equivalence testing.
+- [x] Independent local published-file readback through the authorized native destination, exact size and SHA-256 verification, distinct completed receipts and post-commit failure reconciliation.
+- [ ] Mount alias and concurrent namespace threat review; review Unix mkdir/open races and Windows ACL inheritance; expand filesystem-specific Unicode equivalence testing.
 - [ ] macOS and Windows private-directory provisioning, ACL validation and crash cleanup; Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP

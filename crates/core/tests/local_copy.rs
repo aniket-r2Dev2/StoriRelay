@@ -9,6 +9,7 @@ use storirelay_core::local_copy::{
 };
 use storirelay_core::provider::{ObjectKey, OpaqueId, ProviderInstanceId};
 use storirelay_core::provider_io::{CommitEvidence, DestinationName, ProviderError};
+use storirelay_core::published::{PublicationError, verify_published};
 use storirelay_core::relative_path::RelativeFilePath;
 use storirelay_core::transfer::{Failure, Sha256Digest, TransferError};
 
@@ -350,4 +351,107 @@ fn batch_rejects_unicode_collisions_before_transfer() {
             PlanError::DestinationCollision { index: 1 }
         );
     }
+}
+
+#[test]
+fn independently_rechecks_published_bytes_and_detects_corruption() {
+    let fixture = Fixture::new();
+    let (source, destination) = fixture.adapters();
+    fixture.source("file", b"abc");
+    let batch = CopyBatch::new(vec![item(&["file"], "copy", 3)], 3).unwrap();
+    let cancel = AtomicBool::new(false);
+    let report = execute_batch(&source, &destination, &key("a"), &batch, &cancel);
+    assert_eq!(report.stopped, None);
+    let verified = report.completed[0];
+    let receipt = *verified.transfer();
+    let name = DestinationName::new("copy").unwrap();
+    assert_eq!(
+        verify_published(&destination, &key("a"), &name, receipt, &cancel),
+        Ok(verified)
+    );
+    for (bytes, failure) in [
+        (b"xyz".as_slice(), PublicationError::ChecksumMismatch),
+        (b"ab".as_slice(), PublicationError::SizeMismatch),
+        (b"abcd".as_slice(), PublicationError::SizeMismatch),
+    ] {
+        fs::write(fixture.target("copy"), bytes).unwrap();
+        assert_eq!(
+            verify_published(&destination, &key("a"), &name, receipt, &cancel),
+            Err(failure)
+        );
+        assert_eq!(fs::read(fixture.target("copy")).unwrap(), bytes);
+    }
+    fs::remove_file(fixture.target("copy")).unwrap();
+    assert!(matches!(
+        verify_published(&destination, &key("a"), &name, receipt, &cancel),
+        Err(PublicationError::Open(_))
+    ));
+    fs::create_dir(fixture.target("copy")).unwrap();
+    assert!(matches!(
+        verify_published(&destination, &key("a"), &name, receipt, &cancel),
+        Err(PublicationError::Open(_))
+    ));
+    assert!(fixture.target("copy").is_dir());
+    fixture.assert_no_stage();
+}
+
+#[test]
+fn readback_rejects_wrong_scope_remote_evidence_and_cancellation() {
+    let fixture = Fixture::new();
+    let (source, destination) = fixture.adapters();
+    fixture.source("empty", b"");
+    let batch = CopyBatch::new(vec![item(&["empty"], "copy", 0)], 0).unwrap();
+    let cancel = AtomicBool::new(false);
+    let report = execute_batch(&source, &destination, &key("a"), &batch, &cancel);
+    assert_eq!(report.stopped, None);
+    let receipt = *report.completed[0].transfer();
+    let name = DestinationName::new("copy").unwrap();
+    assert_eq!(
+        verify_published(&destination, &key("wrong"), &name, receipt, &cancel),
+        Err(PublicationError::Open(ProviderError::Unauthorized))
+    );
+    let mut remote = receipt;
+    remote.evidence = CommitEvidence::RemoteConfirmed;
+    assert_eq!(
+        verify_published(&destination, &key("a"), &name, remote, &cancel),
+        Err(PublicationError::UnsupportedEvidence)
+    );
+    cancel.store(true, Ordering::Release);
+    assert_eq!(
+        verify_published(&destination, &key("a"), &name, receipt, &cancel),
+        Err(PublicationError::Cancelled)
+    );
+    assert!(fixture.target("copy").is_file());
+    assert_eq!(fs::metadata(fixture.target("copy")).unwrap().len(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn readback_uses_pinned_destination_and_refuses_link_substitution() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let (source, destination) = fixture.adapters();
+    fixture.source("file", b"abc");
+    let batch = CopyBatch::new(vec![item(&["file"], "copy", 3)], 3).unwrap();
+    let cancel = AtomicBool::new(false);
+    let report = execute_batch(&source, &destination, &key("a"), &batch, &cancel);
+    assert_eq!(report.stopped, None);
+    let receipt = *report.completed[0].transfer();
+    let name = DestinationName::new("copy").unwrap();
+    let moved = fixture.0.join("moved");
+    fs::rename(fixture.0.join("target"), &moved).unwrap();
+    fs::create_dir(fixture.0.join("target")).unwrap();
+    fs::write(fixture.target("copy"), b"xyz").unwrap();
+    assert_eq!(
+        verify_published(&destination, &key("a"), &name, receipt, &cancel),
+        Ok(report.completed[0])
+    );
+    fs::remove_file(moved.join("copy")).unwrap();
+    symlink(fixture.target("copy"), moved.join("copy")).unwrap();
+    assert!(matches!(
+        verify_published(&destination, &key("a"), &name, receipt, &cancel),
+        Err(PublicationError::Open(_))
+    ));
+    assert_eq!(fs::read(fixture.target("copy")).unwrap(), b"xyz");
+    assert!(moved.join("copy").is_symlink());
 }
