@@ -52,7 +52,9 @@ fn verify_reader(
     loop {
         check_cancel(cancel)?;
         let wanted = remaining.saturating_add(1).min(BUFFER_SIZE as u64) as usize;
-        let count = reader.read(&mut buffer[..wanted]).map_err(|_| PublicationError::Read)?;
+        let count = reader
+            .read(&mut buffer[..wanted])
+            .map_err(|_| PublicationError::Read)?;
         if count > wanted {
             return Err(PublicationError::InvalidIoCount);
         }
@@ -91,7 +93,9 @@ pub fn verify_published(
     if receipt.evidence != CommitEvidence::LocalOnly {
         return Err(PublicationError::UnsupportedEvidence);
     }
-    let mut reader = destination.open_published(parent, name).map_err(PublicationError::Open)?;
+    let mut reader = destination
+        .open_published(parent, name)
+        .map_err(PublicationError::Open)?;
     if reader.expected_bytes() != receipt.bytes {
         return Err(PublicationError::SizeMismatch);
     }
@@ -118,7 +122,11 @@ mod tests {
     fn verifies_exact_bytes_and_empty_content() {
         for data in [vec![], vec![13; BUFFER_SIZE * 2 + 1]] {
             assert_eq!(
-                verify_reader(&mut Cursor::new(&data), &receipt(&data), &AtomicBool::new(false)),
+                verify_reader(
+                    &mut Cursor::new(&data),
+                    &receipt(&data),
+                    &AtomicBool::new(false)
+                ),
                 Ok(())
             );
         }
@@ -132,7 +140,11 @@ mod tests {
             (b"xyz".as_slice(), PublicationError::ChecksumMismatch),
         ] {
             assert_eq!(
-                verify_reader(&mut Cursor::new(data), &receipt(b"abc"), &AtomicBool::new(false)),
+                verify_reader(
+                    &mut Cursor::new(data),
+                    &receipt(b"abc"),
+                    &AtomicBool::new(false)
+                ),
                 Err(error)
             );
         }
@@ -151,7 +163,10 @@ mod tests {
 
     #[test]
     fn rejects_read_errors_and_invalid_counts() {
-        for (flag, error) in [(false, PublicationError::Read), (true, PublicationError::InvalidIoCount)] {
+        for (flag, error) in [
+            (false, PublicationError::Read),
+            (true, PublicationError::InvalidIoCount),
+        ] {
             assert_eq!(
                 verify_reader(&mut Fault(flag), &receipt(b"abc"), &AtomicBool::new(false)),
                 Err(error)

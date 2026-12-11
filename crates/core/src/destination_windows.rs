@@ -44,7 +44,8 @@ impl WindowsDestination {
         if parent != &self.root {
             return Err(ProviderError::Unauthorized);
         }
-        crate::name_policy::collision_key(name.as_str()).map_err(|_| ProviderError::InvalidRequest)?;
+        crate::name_policy::collision_key(name.as_str())
+            .map_err(|_| ProviderError::InvalidRequest)?;
         let root = crate::confined_windows::ConfinedRoot::from_directory(
             self.directory.try_clone().map_err(|_| ProviderError::Io)?,
         )?;

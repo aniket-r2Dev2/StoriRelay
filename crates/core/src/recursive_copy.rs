@@ -9,8 +9,8 @@ use crate::local_manifest::LocalManifest;
 use crate::manifest::{Manifest, ManifestKind};
 use crate::provider::{ObjectKey, OpaqueId, ProviderInstanceId};
 use crate::provider_io::{DestinationName, ProviderError};
-use crate::root_identity::{RootError, RootWitness, validate_disjoint};
 use crate::published::PublishedReceipt;
+use crate::root_identity::{RootError, RootWitness, validate_disjoint};
 #[cfg(any(target_os = "macos", windows))]
 use std::fs::File;
 use std::path::{Path, PathBuf};

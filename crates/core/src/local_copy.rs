@@ -96,7 +96,10 @@ pub enum CopyFailure {
     Destination(ProviderError),
     Transfer(TransferError),
     /// Commit succeeded; the published name remains and needs reconciliation.
-    AfterCommit { receipt: TransferReceipt, failure: PublicationError },
+    AfterCommit {
+        receipt: TransferReceipt,
+        failure: PublicationError,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
