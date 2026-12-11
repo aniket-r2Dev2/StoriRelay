@@ -21,6 +21,10 @@ fn map_error(error: io::Error) -> ProviderError {
 }
 
 impl ConfinedRoot {
+    pub(crate) fn root_handle(&self) -> &File {
+        &self.directory
+    }
+
     /// The caller must authorize the directory handle, not a pathname.
     pub fn from_directory(directory: File) -> Result<Self, ProviderError> {
         storirelay_windows_fs::validate_directory(&directory).map_err(map_error)?;

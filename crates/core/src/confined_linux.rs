@@ -24,6 +24,10 @@ fn map_error(error: Errno) -> ProviderError {
 }
 
 impl ConfinedRoot {
+    pub(crate) fn root_handle(&self) -> &File {
+        &self.directory
+    }
+
     /// Accept an already authorized handle. The caller owns root selection.
     /// Renaming or replacing the original root pathname does not change this handle.
     pub fn from_directory(directory: File) -> Result<Self, ProviderError> {

@@ -1,0 +1,157 @@
+//! Root identity witnesses for trusted, quiescent local namespaces.
+//! Not a mount-topology or concurrent namespace confinement mechanism.
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+
+const MAX_ANCESTORS: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootError {
+    Unavailable,
+    Mismatch,
+    Overlap,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Identity(u64, u64);
+
+#[cfg(unix)]
+fn identity(file: &File) -> Result<Identity, RootError> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().map_err(|_| RootError::Unavailable)?;
+    if !metadata.is_dir() || metadata.ino() == 0 {
+        return Err(RootError::Unsupported);
+    }
+    Ok(Identity(metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn identity(file: &File) -> Result<Identity, RootError> {
+    let (volume, index) =
+        storirelay_windows_fs::directory_identity(file).map_err(|_| RootError::Unavailable)?;
+    if index == 0 {
+        return Err(RootError::Unsupported);
+    }
+    Ok(Identity(u64::from(volume), index))
+}
+
+#[cfg(unix)]
+fn open_directory(path: &Path) -> Result<File, RootError> {
+    let fd = rustix::fs::open(
+        path,
+        rustix::fs::OFlags::RDONLY
+            | rustix::fs::OFlags::DIRECTORY
+            | rustix::fs::OFlags::NOFOLLOW
+            | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| RootError::Unavailable)?;
+    Ok(File::from(fd))
+}
+
+#[cfg(windows)]
+fn open_directory(path: &Path) -> Result<File, RootError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .access_mode(0x80)
+        .share_mode(7)
+        .custom_flags(0x02000000 | 0x00200000)
+        .open(path)
+        .map_err(|_| RootError::Unavailable)
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, RootError> {
+    let path = fs::canonicalize(path).map_err(|_| RootError::Unavailable)?;
+    if !path.is_absolute() {
+        return Err(RootError::Unsupported);
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if !matches!(
+            path.components().next(),
+            Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::VerbatimDisk(_) | Prefix::Disk(_))
+        ) {
+            return Err(RootError::Unsupported);
+        }
+    }
+    Ok(path)
+}
+
+pub(crate) struct RootWitness {
+    path: PathBuf,
+    pin: File,
+    id: Identity,
+}
+
+impl RootWitness {
+    pub(crate) fn capture(path: &Path) -> Result<Self, RootError> {
+        let path = canonical(path)?;
+        let pin = open_directory(&path)?;
+        let id = identity(&pin)?;
+        let witness = Self { path, pin, id };
+        witness.verify()?;
+        Ok(witness)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), RootError> {
+        if identity(&self.pin)? != self.id
+            || canonical(&self.path)? != self.path
+            || identity(&open_directory(&self.path)?)? != self.id
+        {
+            return Err(RootError::Mismatch);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_handle(&self, handle: &File) -> Result<(), RootError> {
+        self.verify()?;
+        if identity(handle)? != self.id {
+            return Err(RootError::Mismatch);
+        }
+        Ok(())
+    }
+
+    fn ancestors(&self) -> Result<Vec<Identity>, RootError> {
+        self.verify()?;
+        let mut ids = Vec::new();
+        for path in self.path.ancestors() {
+            if ids.len() == MAX_ANCESTORS || path.as_os_str().is_empty() {
+                return Err(RootError::Unsupported);
+            }
+            let id = identity(&open_directory(path)?)?;
+            if ids.contains(&id) {
+                return Err(RootError::Unsupported);
+            }
+            ids.push(id);
+        }
+        if ids.first() != Some(&self.id) {
+            return Err(RootError::Mismatch);
+        }
+        self.verify()?;
+        Ok(ids)
+    }
+}
+
+/// Compare opened root identities with every canonical ancestor of each root.
+/// Common ancestors are allowed; one root being an ancestor of another is not.
+pub(crate) fn validate_disjoint(roots: &[&RootWitness]) -> Result<(), RootError> {
+    let chains = roots
+        .iter()
+        .map(|root| root.ancestors())
+        .collect::<Result<Vec<_>, _>>()?;
+    for (i, root) in roots.iter().enumerate() {
+        for (j, chain) in chains.iter().enumerate() {
+            if i != j && chain.contains(&root.id) {
+                return Err(RootError::Overlap);
+            }
+        }
+    }
+    Ok(())
+}

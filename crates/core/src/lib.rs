@@ -19,6 +19,8 @@ pub mod directory;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod local_copy;
 pub mod local_discovery;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod local_manifest;
 pub mod manifest;
 pub mod planner;
 pub mod provider;
@@ -26,6 +28,8 @@ pub mod provider_io;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod recursive_copy;
 pub mod relative_path;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub mod root_identity;
 pub mod transfer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
