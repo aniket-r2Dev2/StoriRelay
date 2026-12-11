@@ -51,7 +51,7 @@ fn directory_handle(file: &File) -> Result<File, ProviderError> {
     Ok(File::from(fd))
 }
 
-fn private_directory(file: &File) -> Result<rustix::fs::Stat, ProviderError> {
+pub(crate) fn private_directory(file: &File) -> Result<rustix::fs::Stat, ProviderError> {
     let stat = fstat(file).map_err(map_error)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::Directory
         || stat.st_uid != rustix::process::geteuid().as_raw()
@@ -59,6 +59,7 @@ fn private_directory(file: &File) -> Result<rustix::fs::Stat, ProviderError> {
     {
         return Err(ProviderError::Unauthorized);
     }
+    storirelay_macos_fs::require_no_acl(file).map_err(|_| ProviderError::Unauthorized)?;
     Ok(stat)
 }
 
@@ -82,8 +83,8 @@ impl MacDestination {
 
     /// Both handles must be explicitly authorized. The staging directory must
     /// be distinct, on the same filesystem, owned by this effective user and
-    /// private (including ACLs). The caller must ensure ACL privacy and that
-    /// no untrusted process can mutate it; POSIX mode alone is not proof.
+    /// free of extended ACLs. The caller must exclude concurrent permission
+    /// or namespace changes and ensure trusted local filesystem semantics.
     /// Do not use a cloud-synced directory for private staging.
     pub fn from_directories(
         directory: File,
@@ -180,12 +181,14 @@ impl MacStage {
         .map_err(map_error)?;
         if FileType::from_raw_mode(opened.st_mode) != FileType::RegularFile
             || opened.st_nlink != 1
-            || opened.st_mode & 0o077 != 0
+            || opened.st_uid != rustix::process::geteuid().as_raw()
+            || opened.st_mode & 0o777 != 0o600
             || opened.st_dev != named.st_dev
             || opened.st_ino != named.st_ino
         {
             return Err(ProviderError::Changed);
         }
+        storirelay_macos_fs::require_no_acl(&self.file).map_err(|_| ProviderError::Unauthorized)?;
         Ok(())
     }
 
