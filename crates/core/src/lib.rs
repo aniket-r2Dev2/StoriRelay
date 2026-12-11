@@ -35,6 +35,8 @@ pub mod recursive_copy;
 pub mod relative_path;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod root_identity;
+#[cfg(any(target_os = "macos", windows))]
+pub mod staging_recovery;
 pub mod transfer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

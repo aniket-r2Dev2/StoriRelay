@@ -87,6 +87,16 @@ fn valid_component(name: &str) -> bool {
 }
 
 fn open_component(parent: &File, name: &str, directory: bool) -> io::Result<File> {
+    open_component_with(parent, name, directory, 0, FILE_SHARE_READ)
+}
+
+fn open_component_with(
+    parent: &File,
+    name: &str,
+    directory: bool,
+    extra_access: u32,
+    share: u32,
+) -> io::Result<File> {
     if !valid_component(name) {
         return Err(invalid());
     }
@@ -112,7 +122,8 @@ fn open_component(parent: &File, name: &str, directory: bool) -> io::Result<File
     } else {
         FILE_READ_DATA
     }) | FILE_READ_ATTRIBUTES
-        | SYNCHRONIZE;
+        | SYNCHRONIZE
+        | extra_access;
     let kind = if directory {
         FILE_DIRECTORY_FILE
     } else {
@@ -129,7 +140,7 @@ fn open_component(parent: &File, name: &str, directory: bool) -> io::Result<File
             status_block.as_mut_ptr(),
             null(),
             0,
-            FILE_SHARE_READ,
+            share,
             FILE_OPEN,
             kind | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             null(),
@@ -440,6 +451,36 @@ fn create_directory_impl(parent: &File, name: &str, private: bool) -> io::Result
     }
     if private {
         validate_private_directory(&file)?;
+    }
+    Ok(file)
+}
+
+/// Open a private session directory relative to its authorized parent.
+/// Permit existing directory handles, but not delete sharing.
+pub fn open_private_session(parent: &File, name: &str) -> io::Result<File> {
+    validate_private_directory(parent)?;
+    let file = open_component_with(
+        parent,
+        name,
+        true,
+        privacy::SECURITY_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )?;
+    validate_private_directory(&file)?;
+    if directory_identity(parent)?.0 != directory_identity(&file)?.0 {
+        return Err(denied());
+    }
+    Ok(file)
+}
+
+/// Open a private regular staging object with no sharing. A sharing
+/// violation is busy evidence, never proof of an interrupted operation.
+pub fn open_private_remnant(parent: &File, name: &str) -> io::Result<File> {
+    validate_private_directory(parent)?;
+    let file = open_component_with(parent, name, false, privacy::SECURITY_READ, 0)?;
+    validate_private_stage(&file)?;
+    if checked_info(&file, false)?.dwVolumeSerialNumber != directory_identity(parent)?.0 {
+        return Err(denied());
     }
     Ok(file)
 }

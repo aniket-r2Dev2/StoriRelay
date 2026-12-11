@@ -340,8 +340,10 @@ fn provisions_fresh_isolated_sessions_and_uses_them_for_transfer() {
     )
     .unwrap();
     assert_eq!(fs::read(fixture.target.join("copy")).unwrap(), b"abc");
-    assert!(fs::read_dir(first.path()).unwrap().next().is_none());
-    assert!(fs::read_dir(second.path()).unwrap().next().is_none());
+    assert_eq!(fs::read_dir(first.path()).unwrap().count(), 1);
+    assert!(first.path().join(".storirelay-lease-v1").is_file());
+    assert_eq!(fs::read_dir(second.path()).unwrap().count(), 1);
+    assert!(second.path().join(".storirelay-lease-v1").is_file());
 }
 
 #[test]
