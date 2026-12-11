@@ -437,3 +437,24 @@ fn rejects_alias_witness_and_replaced_source_root() {
     );
     assert!(!fixture.target.join("copy").exists());
 }
+
+#[test]
+fn copies_international_tree_without_rewriting_discovered_paths() {
+    let fixture = Fixture::new();
+    let dir = fixture.source.join("資料");
+    mkdir(&dir).unwrap();
+    let filename = "re\u{301}sume\u{301}.txt";
+    fs::write(dir.join(filename), b"unicode").unwrap();
+    fs::write(fixture.source.join("नमस्ते.txt"), b"hello").unwrap();
+    mkdir(&dir.join("空")).unwrap();
+    let manifest = fixture.manifest();
+    let report = fixture.execute(&manifest, false).unwrap();
+    assert_eq!(report.stopped, None);
+    assert_eq!(report.completed_bytes, 12);
+    assert_eq!(report.completed.len(), 4);
+    let copy = fixture.target.join("copy");
+    assert_eq!(fs::read(copy.join("資料").join(filename)).unwrap(), b"unicode");
+    assert_eq!(fs::read(copy.join("नमस्ते.txt")).unwrap(), b"hello");
+    assert!(copy.join("資料/空").is_dir());
+    assert_eq!(fs::read(dir.join(filename)).unwrap(), b"unicode");
+}

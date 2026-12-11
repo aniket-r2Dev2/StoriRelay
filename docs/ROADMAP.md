@@ -28,7 +28,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Exclusive native child-directory creation over authorized handles, preserving existing entries and reporting ambiguous outcomes; trusted local namespaces only.
 - [x] Internal recursive execution into a fresh exclusive destination subtree, source-size preflight, bounded ancestor handles, verified batch transfers and prefix reports.
 - [x] Pinned local manifest root identity and pre-write source/destination/staging handle and canonical ancestor overlap checks for trusted quiescent local namespaces.
-- [ ] Mount alias and concurrent namespace threat review, Unicode normalization, post-publication verification; review Unix mkdir/open races and Windows ACL inheritance.
+- [x] Shared Unicode compatibility normalization and caseless filename comparison across manifest, batch, advisory planner and native destination validation; preserve original names and reject selected ambiguous characters.
+- [ ] Mount alias and concurrent namespace threat review, post-publication verification; review Unix mkdir/open races and Windows ACL inheritance; expand filesystem-specific Unicode equivalence testing.
 - [ ] macOS and Windows private-directory provisioning, ACL validation and crash cleanup; Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- International filename support with conservative Unicode normalization and collision checks; preserve discovered spelling.
 - Bind recursive local manifests to pinned source roots and reject mismatched or overlapping root witnesses before mutation.
 - Internal recursive copy execution into a fresh exclusive destination subtree with source preflight and prefix reports.
 - Native exclusive child-directory creation with authorized handles and conservative failure reporting.

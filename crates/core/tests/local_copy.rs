@@ -337,3 +337,18 @@ fn empty_batch_is_a_noop() {
     assert!(report.completed.is_empty());
     assert_eq!(report.completed_bytes, 0);
 }
+
+#[test]
+fn batch_rejects_unicode_collisions_before_transfer() {
+    for (a, b) in [
+        ("Straße.txt", "STRASSE.txt"),
+        ("résumé.txt", "re\u{301}sume\u{301}.txt"),
+        ("Ｆｉｌｅ", "file"),
+    ] {
+        assert_eq!(
+            CopyBatch::new(vec![item(&["a"], a, 1), item(&["b"], b, 1)], 2)
+                .unwrap_err(),
+            PlanError::DestinationCollision { index: 1 }
+        );
+    }
+}
