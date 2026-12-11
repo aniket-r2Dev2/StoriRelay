@@ -33,7 +33,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [ ] Mount alias and concurrent namespace threat review; review Unix mkdir/open races and Windows ACL inheritance; expand filesystem-specific Unicode equivalence testing.
 - [x] macOS fresh private staging session provisioning from an authorized non-synced parent, disjoint root and same-volume checks, native extended ACL rejection on directories and stages.
 - [x] Windows exclusive staging session provisioning and explicit protected process-user DACLs on session directories and stages; descriptor validation before use and publication.
-- [ ] Both platforms abandoned staging reconciliation and crash cleanup; Windows namespace durability review.
+- [x] Cooperative native session leases and bounded read-only abandoned staging inventory on macOS and Windows; classify busy, unlocked candidate and unclassified sessions without deleting or resuming.
+- [ ] Durable SQLite migration journal, receipt-to-stage reconciliation, crash cleanup and Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP
 - [ ] BYO OAuth desktop client, PKCE, Keychain, revocation and scoped access.
