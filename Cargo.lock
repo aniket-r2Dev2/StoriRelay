@@ -136,8 +136,16 @@ dependencies = [
  "caseless",
  "rustix",
  "sha2",
+ "storirelay-macos-fs",
  "storirelay-windows-fs",
  "unicode-normalization",
+]
+
+[[package]]
+name = "storirelay-macos-fs"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

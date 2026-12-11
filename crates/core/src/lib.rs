@@ -24,6 +24,8 @@ pub mod local_manifest;
 pub mod manifest;
 pub mod name_policy;
 pub mod planner;
+#[cfg(target_os = "macos")]
+pub mod private_staging;
 pub mod provider;
 pub mod provider_io;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
