@@ -491,6 +491,8 @@ fn journal_records_actual_published_readback_receipt() {
     let path = fixture.0.join("job.sqlite");
     let mut journal =
         Journal::create(&path, &manifest, &DestinationName::new("target").unwrap()).unwrap();
+    journal.begin_root().unwrap();
+    journal.record_root().unwrap();
     journal.begin(0).unwrap();
     let batch = CopyBatch::new(vec![item(&["file"], "file", 3)], 3).unwrap();
     let report = execute_batch(
