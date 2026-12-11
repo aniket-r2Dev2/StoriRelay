@@ -1,0 +1,645 @@
+//! Persistent migration intent and checkpoint records, not execution authority.
+//! Only open databases created by this module in trusted private local storage.
+//! Caller must secure the database and SQLite sidecars, exclude hostile path
+//! changes and coordinate session ownership. No automatic retry or cleanup.
+
+use crate::manifest::{MAX_MANIFEST_ENTRIES, Manifest, ManifestKind};
+use crate::provider_io::DestinationName;
+use crate::transfer::Sha256Digest;
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+use crate::{provider_io::CommitEvidence, transfer::TransferReceipt};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use std::fs::OpenOptions;
+use std::path::Path;
+use std::time::Duration;
+
+const APPLICATION_ID: i32 = 0x5354524c;
+const SCHEMA_VERSION: i32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalError {
+    Io,
+    Database,
+    InvalidManifest,
+    UnsupportedSchema,
+    InvalidRecord,
+    InvalidTransition,
+    ReceiptMismatch,
+}
+
+impl From<rusqlite::Error> for JournalError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Database
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointState {
+    Pending,
+    Started,
+    DirectoryRecorded,
+    LocalVerified,
+    NeedsReconciliation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub index: usize,
+    pub kind: ManifestKind,
+    pub state: CheckpointState,
+    pub checksum: Option<Sha256Digest>,
+}
+
+pub struct Journal {
+    db: Connection,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE job (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    source_provider TEXT NOT NULL,
+    source_root TEXT NOT NULL,
+    destination_folder TEXT NOT NULL,
+    entry_count INTEGER NOT NULL CHECK(entry_count BETWEEN 0 AND 10000)
+) STRICT;
+CREATE TABLE entry (
+    ordinal INTEGER PRIMARY KEY CHECK(ordinal BETWEEN 0 AND 9999),
+    relative_path TEXT NOT NULL UNIQUE,
+    source_object TEXT NOT NULL UNIQUE,
+    source_version TEXT,
+    kind INTEGER NOT NULL CHECK(kind IN (0,1)),
+    expected_bytes INTEGER,
+    state INTEGER NOT NULL DEFAULT 0 CHECK(state BETWEEN 0 AND 4),
+    digest BLOB,
+    CHECK((kind = 0 AND expected_bytes IS NULL) OR
+          (kind = 1 AND expected_bytes IS NOT NULL AND expected_bytes >= 0)),
+    CHECK((state = 2 AND kind = 0) OR (state = 3 AND kind = 1) OR state IN (0,1,4)),
+    CHECK((state = 3 AND digest IS NOT NULL AND length(digest) = 32) OR
+          (state <> 3 AND digest IS NULL))
+) STRICT;
+";
+
+fn configure(db: &Connection) -> Result<(), JournalError> {
+    db.busy_timeout(Duration::from_millis(250))?;
+    db.execute_batch(
+        "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+    )?;
+    let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+    if mode != "delete" {
+        return Err(JournalError::Database);
+    }
+    Ok(())
+}
+
+fn connect(path: &Path) -> Result<Connection, JournalError> {
+    // No CREATE or URI flag: reopening must never silently create a new job.
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.busy_timeout(Duration::from_millis(250))?;
+    db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    Ok(db)
+}
+
+fn relative_text(path: &Path) -> Result<String, JournalError> {
+    path.iter()
+        .map(|p| p.to_str().ok_or(JournalError::InvalidManifest))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|parts| parts.join("/"))
+}
+
+impl Journal {
+    /// Create one new database for a reviewed manifest. Never overwrite an
+    /// existing database. Store relative spellings and scoped source IDs, not
+    /// credentials or absolute roots. The caller must protect DB and sidecars.
+    /// A creation failure can leave an empty or incomplete file; never reuse it.
+    pub fn create(
+        path: &Path,
+        manifest: &Manifest,
+        folder: &DestinationName,
+    ) -> Result<Self, JournalError> {
+        if manifest.entries().len() > MAX_MANIFEST_ENTRIES
+            || crate::name_policy::collision_key(folder.as_str()).is_err()
+            || manifest.entries().iter().any(|entry| matches!(entry.kind, ManifestKind::File { bytes } if bytes > i64::MAX as u64))
+        { return Err(JournalError::InvalidManifest); }
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        drop(options.open(path).map_err(|_| JournalError::Io)?);
+        let mut db = connect(path)?;
+        configure(&db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(SCHEMA)?;
+        tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        tx.execute(
+            "INSERT INTO job VALUES (1,?1,?2,?3,?4)",
+            params![
+                manifest.root().provider.0.as_str(),
+                manifest.root().object.as_str(),
+                folder.as_str(),
+                manifest.entries().len() as i64,
+            ],
+        )?;
+        {
+            let mut insert = tx.prepare("INSERT INTO entry(ordinal,relative_path,source_object,source_version,kind,expected_bytes) VALUES (?1,?2,?3,?4,?5,?6)")?;
+            for (index, entry) in manifest.entries().iter().enumerate() {
+                let (kind, bytes) = match entry.kind {
+                    ManifestKind::Directory => (0, None),
+                    ManifestKind::File { bytes } => (1, Some(bytes as i64)),
+                };
+                insert.execute(params![
+                    index as i64,
+                    relative_text(entry.path.as_path())?,
+                    entry.revision.key.object.as_str(),
+                    entry.revision.version.as_ref().map(|v| v.as_str()),
+                    kind,
+                    bytes
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(Self { db })
+    }
+
+    /// Only trusted StoriRelay databases, not arbitrary imported SQLite files.
+    /// Opening may perform SQLite rollback-journal recovery. No checkpoint
+    /// transitions are inferred from an open, and Started stays unresolved.
+    pub fn open(path: &Path) -> Result<Self, JournalError> {
+        let db = connect(path)?;
+        let app: i32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+        let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if app != APPLICATION_ID || version != SCHEMA_VERSION {
+            return Err(JournalError::UnsupportedSchema);
+        }
+        configure(&db)?;
+        let journal = Self { db };
+        journal.checkpoints()?;
+        Ok(journal)
+    }
+
+    /// Compare the complete persisted mapping before any future reconciliation.
+    /// Opaque IDs are snapshot scoped, not durable filesystem authorization.
+    pub fn matches_manifest(
+        &self,
+        manifest: &Manifest,
+        folder: &DestinationName,
+    ) -> Result<bool, JournalError> {
+        let job: (String, String, String, i64) = self.db.query_row(
+            "SELECT source_provider,source_root,destination_folder,entry_count FROM job WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        if job.0 != manifest.root().provider.0.as_str()
+            || job.1 != manifest.root().object.as_str()
+            || job.2 != folder.as_str()
+            || job.3 != manifest.entries().len() as i64
+        {
+            return Ok(false);
+        }
+        let mut stmt = self.db.prepare("SELECT relative_path,source_object,source_version,kind,expected_bytes FROM entry ORDER BY ordinal")?;
+        let mut rows = stmt.query([])?;
+        for entry in manifest.entries() {
+            let Some(row) = rows.next()? else {
+                return Ok(false);
+            };
+            let (kind, bytes) = match entry.kind {
+                ManifestKind::Directory => (0, None),
+                ManifestKind::File { bytes } => (1, i64::try_from(bytes).ok()),
+            };
+            if row.get::<_, String>(0)? != relative_text(entry.path.as_path())?
+                || row.get::<_, String>(1)? != entry.revision.key.object.as_str()
+                || row.get::<_, Option<String>>(2)?.as_deref()
+                    != entry.revision.version.as_ref().map(|v| v.as_str())
+                || row.get::<_, i64>(3)? != kind
+                || row.get::<_, Option<i64>>(4)? != bytes
+            {
+                return Ok(false);
+            }
+        }
+        Ok(rows.next()?.is_none())
+    }
+
+    pub fn checkpoints(&self) -> Result<Vec<Checkpoint>, JournalError> {
+        let count: i64 = self
+            .db
+            .query_row("SELECT entry_count FROM job WHERE id=1", [], |r| r.get(0))?;
+        if !(0..=MAX_MANIFEST_ENTRIES as i64).contains(&count) {
+            return Err(JournalError::InvalidRecord);
+        }
+        let mut stmt = self.db.prepare("SELECT ordinal,kind,expected_bytes,state,digest FROM entry ORDER BY ordinal LIMIT 10001")?;
+        let mut rows = stmt.query([])?;
+        let mut result = Vec::with_capacity(count as usize);
+        let mut blocked = false;
+        while let Some(row) = rows.next()? {
+            let index: i64 = row.get(0)?;
+            if index != result.len() as i64 || index >= count {
+                return Err(JournalError::InvalidRecord);
+            }
+            let kind = match (row.get::<_, i64>(1)?, row.get::<_, Option<i64>>(2)?) {
+                (0, None) => ManifestKind::Directory,
+                (1, Some(bytes)) if bytes >= 0 => ManifestKind::File {
+                    bytes: bytes as u64,
+                },
+                _ => return Err(JournalError::InvalidRecord),
+            };
+            let state = match row.get::<_, i64>(3)? {
+                0 => CheckpointState::Pending,
+                1 => CheckpointState::Started,
+                2 if kind == ManifestKind::Directory => CheckpointState::DirectoryRecorded,
+                3 if matches!(kind, ManifestKind::File { .. }) => CheckpointState::LocalVerified,
+                4 => CheckpointState::NeedsReconciliation,
+                _ => return Err(JournalError::InvalidRecord),
+            };
+            let checksum = match (state, row.get::<_, Option<Vec<u8>>>(4)?) {
+                (CheckpointState::LocalVerified, Some(bytes)) => Some(Sha256Digest::from_bytes(
+                    bytes.try_into().map_err(|_| JournalError::InvalidRecord)?,
+                )),
+                (CheckpointState::LocalVerified, None) | (_, Some(_)) => {
+                    return Err(JournalError::InvalidRecord);
+                }
+                (_, None) => None,
+            };
+            if blocked && state != CheckpointState::Pending {
+                return Err(JournalError::InvalidRecord);
+            }
+            if !matches!(
+                state,
+                CheckpointState::DirectoryRecorded | CheckpointState::LocalVerified
+            ) {
+                blocked = true;
+            }
+            result.push(Checkpoint {
+                index: index as usize,
+                kind,
+                state,
+                checksum,
+            });
+        }
+        if result.len() != count as usize {
+            return Err(JournalError::InvalidRecord);
+        }
+        Ok(result)
+    }
+
+    /// Persist intent before an external mutation. Sequential prefix only.
+    /// A second writer cannot begin the same or a later entry.
+    pub fn begin(&mut self, index: usize) -> Result<(), JournalError> {
+        let index = i64::try_from(index).map_err(|_| JournalError::InvalidTransition)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute("UPDATE entry SET state=1 WHERE ordinal=?1 AND state=0 AND NOT EXISTS (SELECT 1 FROM entry WHERE ordinal<?1 AND state NOT IN (2,3))", [index])?;
+        if changed != 1 {
+            return Err(JournalError::InvalidTransition);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        index: usize,
+        state: i64,
+        kind: i64,
+        bytes: Option<i64>,
+        digest: Option<&[u8]>,
+    ) -> Result<(), JournalError> {
+        let index = i64::try_from(index).map_err(|_| JournalError::InvalidTransition)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute("UPDATE entry SET state=?2,digest=?5 WHERE ordinal=?1 AND state=1 AND kind=?3 AND expected_bytes IS ?4", params![index,state,kind,bytes,digest])?;
+        if changed != 1 {
+            return Err(JournalError::InvalidTransition);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Caller has observed exclusive directory creation; not remote evidence.
+    pub fn record_directory(&mut self, index: usize) -> Result<(), JournalError> {
+        self.finish(index, 2, 0, None, None)
+    }
+
+    /// Record only a trusted published-readback receipt, never staged-only
+    /// evidence. The caller binds the receipt to the exact started mapping.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub fn record_verified(
+        &mut self,
+        index: usize,
+        receipt: &crate::published::PublishedReceipt,
+    ) -> Result<(), JournalError> {
+        self.record_receipt(index, receipt.transfer())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+    fn record_receipt(
+        &mut self,
+        index: usize,
+        receipt: &TransferReceipt,
+    ) -> Result<(), JournalError> {
+        if receipt.evidence != CommitEvidence::LocalOnly || !receipt.expected_size_matched {
+            return Err(JournalError::ReceiptMismatch);
+        }
+        let bytes = i64::try_from(receipt.bytes).map_err(|_| JournalError::ReceiptMismatch)?;
+        self.finish(index, 3, 1, Some(bytes), Some(receipt.sha256.as_bytes()))
+    }
+
+    /// Explicitly mark a started entry uncertain. Never reset to pending.
+    pub fn require_reconciliation(&mut self, index: usize) -> Result<(), JournalError> {
+        let index = i64::try_from(index).map_err(|_| JournalError::InvalidTransition)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute(
+            "UPDATE entry SET state=4 WHERE ordinal=?1 AND state=1",
+            [index],
+        )? != 1
+        {
+            return Err(JournalError::InvalidTransition);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::local_discovery::LocalDiscovery;
+    use crate::manifest::{ManifestLimits, build_manifest};
+    use crate::provider::{OpaqueId, ProviderInstanceId};
+    use std::fs;
+    use std::num::NonZeroUsize;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            loop {
+                let path = std::env::temp_dir().join(format!(
+                    "storirelay-journal-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("fixture: {e}"),
+                }
+            }
+        }
+
+        fn manifest(&self, instance: &str) -> Manifest {
+            let source = self.0.join("source");
+            if !source.exists() {
+                fs::create_dir(&source).unwrap();
+                fs::create_dir(source.join("a")).unwrap();
+                fs::write(source.join("a/資料.txt"), b"abc").unwrap();
+                fs::write(source.join("z"), b"").unwrap();
+            }
+            let discovery = LocalDiscovery::snapshot(
+                &source,
+                ProviderInstanceId(OpaqueId::new(instance).unwrap()),
+                NonZeroUsize::new(20).unwrap(),
+            )
+            .unwrap();
+            build_manifest(
+                &discovery,
+                discovery.root(),
+                ManifestLimits {
+                    entries: 20,
+                    pages: 20,
+                    page_size: NonZeroUsize::new(2).unwrap(),
+                    bytes: 1000,
+                },
+            )
+            .unwrap()
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join("job.sqlite")
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn folder() -> DestinationName {
+        DestinationName::new("migration").unwrap()
+    }
+
+    fn receipt(bytes: u64) -> TransferReceipt {
+        TransferReceipt {
+            bytes,
+            expected_size_matched: true,
+            sha256: Sha256Digest::from_bytes([17; 32]),
+            expected_checksum_matched: false,
+            evidence: CommitEvidence::LocalOnly,
+        }
+    }
+
+    #[test]
+    fn journal_persists_mapping_and_verified_checkpoints_across_reopen() {
+        let fixture = Fixture::new();
+        let manifest = fixture.manifest("source");
+        let mut journal = Journal::create(&fixture.path(), &manifest, &folder()).unwrap();
+        assert!(journal.matches_manifest(&manifest, &folder()).unwrap());
+        assert!(
+            journal
+                .checkpoints()
+                .unwrap()
+                .iter()
+                .all(|x| x.state == CheckpointState::Pending)
+        );
+        journal.begin(0).unwrap();
+        journal.record_directory(0).unwrap();
+        journal.begin(1).unwrap();
+        journal.record_receipt(1, &receipt(3)).unwrap();
+        journal.begin(2).unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&fixture.path()).unwrap();
+        let rows = journal.checkpoints().unwrap();
+        assert_eq!(rows[0].state, CheckpointState::DirectoryRecorded);
+        assert_eq!(rows[1].state, CheckpointState::LocalVerified);
+        assert_eq!(rows[1].checksum, Some(receipt(3).sha256));
+        assert_eq!(rows[2].state, CheckpointState::Started);
+        assert_eq!(journal.begin(2), Err(JournalError::InvalidTransition));
+        journal.require_reconciliation(2).unwrap();
+        drop(journal);
+        let journal = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(
+            journal.checkpoints().unwrap()[2].state,
+            CheckpointState::NeedsReconciliation
+        );
+        assert!(journal.matches_manifest(&manifest, &folder()).unwrap());
+        assert!(
+            !journal
+                .matches_manifest(&manifest, &DestinationName::new("other").unwrap())
+                .unwrap()
+        );
+        assert!(
+            !journal
+                .matches_manifest(&fixture.manifest("different"), &folder())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn journal_rejects_out_of_order_and_wrong_kind_or_size_receipts() {
+        let fixture = Fixture::new();
+        let mut journal =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        assert_eq!(journal.begin(1), Err(JournalError::InvalidTransition));
+        assert_eq!(
+            journal.record_directory(0),
+            Err(JournalError::InvalidTransition)
+        );
+        journal.begin(0).unwrap();
+        assert_eq!(
+            journal.record_receipt(0, &receipt(0)),
+            Err(JournalError::InvalidTransition)
+        );
+        journal.record_directory(0).unwrap();
+        journal.begin(1).unwrap();
+        assert_eq!(
+            journal.record_receipt(1, &receipt(4)),
+            Err(JournalError::InvalidTransition)
+        );
+        assert_eq!(
+            journal.record_directory(1),
+            Err(JournalError::InvalidTransition)
+        );
+        let mut remote = receipt(3);
+        remote.evidence = CommitEvidence::RemoteConfirmed;
+        assert_eq!(
+            journal.record_receipt(1, &remote),
+            Err(JournalError::ReceiptMismatch)
+        );
+        assert_eq!(journal.begin(2), Err(JournalError::InvalidTransition));
+        journal.require_reconciliation(1).unwrap();
+        assert_eq!(
+            journal.record_receipt(1, &receipt(3)),
+            Err(JournalError::InvalidTransition)
+        );
+        assert_eq!(journal.begin(1), Err(JournalError::InvalidTransition));
+        assert_eq!(journal.begin(2), Err(JournalError::InvalidTransition));
+    }
+
+    #[test]
+    fn journal_refuses_missing_existing_and_incompatible_database() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        assert!(Journal::open(&path).is_err());
+        assert!(!path.exists());
+        fs::write(&path, b"existing").unwrap();
+        assert!(matches!(
+            Journal::create(&path, &fixture.manifest("source"), &folder()),
+            Err(JournalError::Io)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"existing");
+        fs::remove_file(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        db.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(db);
+        assert!(matches!(
+            Journal::open(&path),
+            Err(JournalError::UnsupportedSchema)
+        ));
+    }
+
+    #[test]
+    fn journal_second_connection_cannot_claim_started_entry() {
+        let fixture = Fixture::new();
+        let mut first =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        let mut second = Journal::open(&fixture.path()).unwrap();
+        first.begin(0).unwrap();
+        assert_eq!(second.begin(0), Err(JournalError::InvalidTransition));
+        assert_eq!(second.begin(1), Err(JournalError::InvalidTransition));
+        assert_eq!(
+            second.checkpoints().unwrap()[0].state,
+            CheckpointState::Started
+        );
+    }
+
+    #[test]
+    fn journal_rolled_back_transaction_does_not_advance_checkpoint() {
+        let fixture = Fixture::new();
+        let mut journal =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        {
+            let tx = journal
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            tx.execute("UPDATE entry SET state=1 WHERE ordinal=0", [])
+                .unwrap();
+        }
+        assert_eq!(
+            journal.checkpoints().unwrap()[0].state,
+            CheckpointState::Pending
+        );
+        journal.begin(0).unwrap();
+        assert_eq!(
+            journal.checkpoints().unwrap()[0].state,
+            CheckpointState::Started
+        );
+    }
+
+    #[test]
+    #[ignore = "only invoked as a subprocess by the crash recovery test"]
+    fn journal_crash_worker() {
+        let path = PathBuf::from(
+            std::env::var_os("STORIRELAY_TEST_CRASH_DB").expect("test fixture database"),
+        );
+        let mut journal = Journal::open(&path).unwrap();
+        journal.begin(0).unwrap();
+        let tx = journal
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("UPDATE entry SET state=2 WHERE ordinal=0", [])
+            .unwrap();
+        // Terminate without dropping the transaction or connection.
+        std::process::exit(77);
+    }
+
+    #[test]
+    fn journal_process_exit_preserves_committed_intent_not_uncommitted_completion() {
+        let fixture = Fixture::new();
+        let journal =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        drop(journal);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "journal::tests::journal_crash_worker",
+                "--ignored",
+            ])
+            .env("STORIRELAY_TEST_CRASH_DB", fixture.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(77));
+        let journal = Journal::open(&fixture.path()).unwrap();
+        let rows = journal.checkpoints().unwrap();
+        assert_eq!(rows[0].state, CheckpointState::Started);
+        assert_eq!(rows[1].state, CheckpointState::Pending);
+    }
+}
