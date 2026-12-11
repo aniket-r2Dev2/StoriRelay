@@ -111,7 +111,7 @@ impl Destination for MacDestination {
         if parent != &self.root {
             return Err(ProviderError::Unauthorized);
         }
-        if name.as_str().len() > 255 {
+        if crate::name_policy::collision_key(name.as_str()).is_err() {
             return Err(ProviderError::InvalidRequest);
         }
         private_directory(&self.staging)?;

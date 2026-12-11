@@ -22,6 +22,7 @@ pub mod local_discovery;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod local_manifest;
 pub mod manifest;
+pub mod name_policy;
 pub mod planner;
 pub mod provider;
 pub mod provider_io;

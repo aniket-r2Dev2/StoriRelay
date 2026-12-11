@@ -76,7 +76,7 @@ impl Destination for WindowsDestination {
         if parent != &self.root {
             return Err(ProviderError::Unauthorized);
         }
-        if name.as_str().len() > 255 {
+        if crate::name_policy::collision_key(name.as_str()).is_err() {
             return Err(ProviderError::InvalidRequest);
         }
         let directory = self.directory.try_clone().map_err(|_| ProviderError::Io)?;
