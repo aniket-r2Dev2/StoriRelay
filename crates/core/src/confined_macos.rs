@@ -40,6 +40,10 @@ fn map_error(error: Errno) -> ProviderError {
 }
 
 impl ConfinedRoot {
+    pub(crate) fn root_handle(&self) -> &File {
+        &self.directory
+    }
+
     /// The caller owns root acquisition and authorization. Reject old kernels
     /// instead of assuming unknown open flags will be enforced.
     pub fn from_directory(directory: File) -> Result<Self, ProviderError> {

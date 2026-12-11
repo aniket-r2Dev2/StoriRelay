@@ -64,6 +64,15 @@ pub fn validate_directory(root: &File) -> io::Result<()> {
     checked_info(root, true).map(|_| ())
 }
 
+/// Return the local volume serial and file index of a non-reparse directory.
+pub fn directory_identity(root: &File) -> io::Result<(u32, u64)> {
+    let value = checked_info(root, true)?;
+    Ok((
+        value.dwVolumeSerialNumber,
+        (u64::from(value.nFileIndexHigh) << 32) | u64::from(value.nFileIndexLow),
+    ))
+}
+
 fn valid_component(name: &str) -> bool {
     !name.is_empty()
         && name != "."
