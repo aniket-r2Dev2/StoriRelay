@@ -16,10 +16,10 @@ pub mod destination_macos;
 pub mod destination_windows;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod directory;
+pub mod journal;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod local_copy;
 pub mod local_discovery;
-pub mod journal;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod local_manifest;
 pub mod manifest;
