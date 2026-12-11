@@ -1,6 +1,7 @@
 //! Read-only recursive mapping from a bounded provider discovery tree.
 //! A manifest is advisory; it is not destination authorization or a live snapshot.
 
+use crate::name_policy::collision_key;
 use crate::provider::{ObjectKey, ObjectRevision};
 use crate::provider_io::{Discovery, EntryKind, ListRequest, MAX_PAGE_SIZE, ProviderError};
 use crate::relative_path::RelativeFilePath;
@@ -86,8 +87,8 @@ fn valid_id(key: &ObjectKey) -> bool {
 
 /// Enumerate a tree without reading file contents or writing any destination.
 /// Reject repeated object identities globally, malformed pages, cursor cycles,
-/// unknown binary sizes and unsupported entry kinds. ASCII destination names
-/// and rejection of tilde aliases are conservative interim portability rules.
+/// unknown binary sizes and unsupported entry kinds. Compare names using a
+/// conservative Unicode collision key without changing source spelling.
 /// The caller must authorize the source and later revalidate destination
 /// conflicts and source revisions before any execution.
 pub fn build_manifest(
@@ -158,10 +159,8 @@ pub fn build_manifest(
                     return Err(ManifestError::InvalidTree);
                 }
                 let name = entry.name.as_str();
-                if !name.is_ascii() || name.contains('~') || !crate::portable_segment(name) {
-                    return Err(ManifestError::UnsafeName);
-                }
-                if !names.insert(name.to_ascii_lowercase()) {
+                let key = collision_key(name).map_err(|_| ManifestError::UnsafeName)?;
+                if !names.insert(key) {
                     return Err(ManifestError::NameCollision);
                 }
                 let mut components = prefix.clone();

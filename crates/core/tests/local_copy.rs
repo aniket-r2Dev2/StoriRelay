@@ -122,7 +122,7 @@ fn item(source: &[&str], target: &str, bytes: u64) -> CopyItem {
 
 #[test]
 fn preflight_rejects_aliases_collisions_and_budget_overflow() {
-    for target in ["résumé", "FILE~1.TXT", &"a".repeat(256)] {
+    for target in ["ＣＯＮ.txt", "FILE~1.TXT", &"a".repeat(256)] {
         assert_eq!(
             CopyBatch::new(vec![item(&["file"], target, 1)], 1).unwrap_err(),
             PlanError::UnsafeDestinationName { index: 0 }
@@ -336,4 +336,18 @@ fn empty_batch_is_a_noop() {
     assert_eq!(report.stopped, None);
     assert!(report.completed.is_empty());
     assert_eq!(report.completed_bytes, 0);
+}
+
+#[test]
+fn batch_rejects_unicode_collisions_before_transfer() {
+    for (a, b) in [
+        ("Straße.txt", "STRASSE.txt"),
+        ("résumé.txt", "re\u{301}sume\u{301}.txt"),
+        ("Ｆｉｌｅ", "file"),
+    ] {
+        assert_eq!(
+            CopyBatch::new(vec![item(&["a"], a, 1), item(&["b"], b, 1)], 2).unwrap_err(),
+            PlanError::DestinationCollision { index: 1 }
+        );
+    }
 }

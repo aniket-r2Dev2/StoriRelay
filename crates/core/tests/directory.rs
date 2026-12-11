@@ -112,7 +112,7 @@ fn refuses_existing_files_and_directories_without_reusing_them() {
 fn rejects_unsafe_names_and_regular_file_parent() {
     let fixture = Fixture::new();
     let root = fixture.parent();
-    for value in ["résumé", "FILE~1", &"a".repeat(256)] {
+    for value in ["ＣＯＮ.txt", "FILE~1", &"a".repeat(256)] {
         assert!(matches!(
             root.create_child(&name(value)),
             Err(DirectoryError::InvalidName)

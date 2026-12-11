@@ -1,5 +1,5 @@
 //! Read-only local discovery. Plans are advisory, never write authorization.
-use crate::portable_segment;
+use crate::name_policy::collision_key;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -38,8 +38,8 @@ fn checked_root(path: &Path) -> Result<PathBuf, PlanError> {
     Ok(path.canonicalize()?)
 }
 
-/// No writes. Reject known conflicts and symlinks. Unicode normalization,
-/// reparse points and concurrent mutation require additional validation.
+/// No writes. Reject known conflicts and symlinks using conservative name keys.
+/// Root aliases, reparse points and concurrent mutation require further validation.
 pub fn plan_local(source: &Path, destination: &Path) -> Result<LocalPlan, PlanError> {
     let source = checked_root(source)?;
     let destination = checked_root(destination)?;
@@ -56,8 +56,12 @@ pub fn plan_local(source: &Path, destination: &Path) -> Result<LocalPlan, PlanEr
         return Err(PlanError::OverlappingRoots);
     }
     let destination_names: HashSet<String> = fs::read_dir(&destination)?
-        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()))
-        .collect::<Result<_, _>>()?;
+        .map(|entry| {
+            let name = entry?.file_name();
+            collision_key(name.to_str().ok_or(PlanError::UnsafeName)?)
+                .map_err(|_| PlanError::UnsafeName)
+        })
+        .collect::<Result<_, PlanError>>()?;
     let mut plan = LocalPlan::default();
     let mut pending = vec![PathBuf::new()];
     while let Some(parent) = pending.pop() {
@@ -66,10 +70,7 @@ pub fn plan_local(source: &Path, destination: &Path) -> Result<LocalPlan, PlanEr
             let child = child?;
             let filename = child.file_name();
             let name = filename.to_str().ok_or(PlanError::UnsafeName)?;
-            if !portable_segment(name) {
-                return Err(PlanError::UnsafeName);
-            }
-            let folded = name.to_ascii_lowercase();
+            let folded = collision_key(name).map_err(|_| PlanError::UnsafeName)?;
             if parent.as_os_str().is_empty() && destination_names.contains(&folded) {
                 return Err(PlanError::DestinationConflict);
             }

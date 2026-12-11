@@ -22,8 +22,7 @@ pub struct DirectoryParent {
 }
 
 fn valid_name(name: &DestinationName) -> bool {
-    let name = name.as_str();
-    name.is_ascii() && name.len() <= 255 && !name.contains('~')
+    crate::name_policy::collision_key(name.as_str()).is_ok()
 }
 
 fn map_io(error: io::Error) -> ProviderError {

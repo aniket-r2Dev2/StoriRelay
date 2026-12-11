@@ -1,6 +1,7 @@
 //! Explicit bounded local copy batches over preauthorized native adapters.
 //! No discovery, root acquisition, directory creation or durable resume here.
 
+use crate::name_policy::collision_key;
 use crate::provider::ObjectKey;
 use crate::provider_io::{Destination, DestinationName, ProviderError};
 use crate::relative_path::RelativeFilePath;
@@ -44,8 +45,7 @@ pub enum PlanError {
 }
 
 /// A reviewed, immutable, single-destination-directory batch.
-/// ASCII-only destination names are a conservative interim policy until
-/// Unicode normalization and platform-specific alias handling are implemented.
+/// Compare Unicode names conservatively without changing their spelling.
 #[derive(Debug)]
 pub struct CopyBatch {
     items: Vec<CopyItem>,
@@ -61,12 +61,9 @@ impl CopyBatch {
         let mut bytes = 0u64;
         for (index, item) in items.iter().enumerate() {
             let name = item.destination.as_str();
-            if !name.is_ascii() || name.len() > 255 || name.contains('~') {
-                return Err(PlanError::UnsafeDestinationName { index });
-            }
-            // Refuse possible Windows short-name aliases and ASCII case
-            // collisions. Native exclusive create remains the final guard.
-            if !names.insert(name.to_ascii_lowercase()) {
+            let key =
+                collision_key(name).map_err(|_| PlanError::UnsafeDestinationName { index })?;
+            if !names.insert(key) {
                 return Err(PlanError::DestinationCollision { index });
             }
             bytes = bytes
