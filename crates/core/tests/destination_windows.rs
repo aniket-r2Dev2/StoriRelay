@@ -32,7 +32,7 @@ impl Fixture {
                     let target = root.join("target");
                     let stage = root.join("private");
                     fs::create_dir(&target).unwrap();
-                    fs::create_dir(&stage).unwrap();
+                    drop(storirelay_windows_fs::create_private_directory(&open_directory(&root), "private").unwrap());
                     return Self {
                         root,
                         target,
@@ -285,4 +285,106 @@ fn rejects_reparse_directory_handles_and_preserves_junction() {
     drop(adapter);
     fs::remove_dir(&junction).unwrap();
     assert!(fixture.target.is_dir());
+}
+
+fn manifest_for(path: &std::path::Path) -> storirelay_core::local_manifest::LocalManifest {
+    use std::num::NonZeroUsize;
+    use storirelay_core::local_manifest::LocalManifest;
+    use storirelay_core::manifest::ManifestLimits;
+    LocalManifest::snapshot(
+        path, key("source").provider, NonZeroUsize::new(100).unwrap(),
+        ManifestLimits { entries: 100, pages: 100, page_size: NonZeroUsize::new(10).unwrap(), bytes: 1000 },
+    ).unwrap()
+}
+
+fn parent_for(path: &std::path::Path) -> storirelay_core::directory::DirectoryParent {
+    storirelay_core::directory::DirectoryParent::from_directory(open_directory(path)).unwrap()
+}
+
+fn grant_everyone(path: &std::path::Path) {
+    let result = std::process::Command::new("icacls.exe")
+        .arg(path).args(["/grant", "*S-1-1-0:(RX)"]).output().unwrap();
+    assert!(result.status.success(), "DACL fixture setup failed");
+}
+
+#[test]
+fn provisions_fresh_windows_sessions_and_transfers() {
+    use storirelay_core::private_staging::provision;
+    let fixture = Fixture::new();
+    let source = fixture.root.join("source");
+    fs::create_dir(&source).unwrap();
+    let manifest = manifest_for(&source);
+    let parent = parent_for(&fixture.stage);
+    let target = parent_for(&fixture.target);
+    let create = || provision(&parent, &fixture.stage, &manifest, &target, &fixture.target).unwrap();
+    let first = create();
+    let second = create();
+    assert_ne!(first.path(), second.path());
+    let handle = first.try_clone_handle().unwrap();
+    storirelay_windows_fs::validate_private_directory(&handle).unwrap();
+    let adapter = WindowsDestination::from_directories(open_directory(&fixture.target), handle, key("a")).unwrap();
+    let stage = adapter.begin_create(&key("a"), &name("copy")).unwrap();
+    transfer_staged(&mut Cursor::new(b"abc"), stage, limits(3), &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(fixture.target.join("copy")).unwrap(), b"abc");
+    assert!(fs::read_dir(first.path()).unwrap().next().is_none());
+    assert!(fs::read_dir(second.path()).unwrap().next().is_none());
+}
+
+#[test]
+fn rejects_inherited_and_broadened_dacls_before_staging() {
+    let fixture = Fixture::new();
+    let adapter = fixture.adapter();
+    let broad = fixture.root.join("ordinary");
+    fs::create_dir(&broad).unwrap();
+    grant_everyone(&broad);
+    assert!(WindowsDestination::from_directories(open_directory(&fixture.target), open_directory(&broad), key("a")).is_err());
+    grant_everyone(&fixture.stage);
+    assert!(adapter.begin_create(&key("a"), &name("copy")).is_err());
+    assert!(fixture.empty_stage());
+}
+
+#[test]
+fn rejects_parent_dacl_change_between_staging_and_publication() {
+    let fixture = Fixture::new();
+    let adapter = fixture.adapter();
+    let mut stage = adapter.begin_create(&key("a"), &name("copy")).unwrap();
+    stage.write_all(b"abc").unwrap();
+    stage.open_verification_read().unwrap();
+    grant_everyone(&fixture.stage);
+    assert!(stage.commit().is_err());
+    assert!(!fixture.target.join("copy").exists());
+    assert!(fixture.empty_stage());
+}
+
+#[test]
+fn provisioning_rejects_wrong_handles_overlap_and_broad_parent() {
+    use storirelay_core::private_staging::{StagingError, provision};
+    use storirelay_core::root_identity::RootError;
+    let fixture = Fixture::new();
+    let source = fixture.root.join("source");
+    fs::create_dir(&source).unwrap();
+    let manifest = manifest_for(&source);
+    let parent = parent_for(&fixture.stage);
+    let target = parent_for(&fixture.target);
+    assert!(matches!(provision(&parent, &source, &manifest, &target, &fixture.target), Err(StagingError::Root(RootError::Mismatch))));
+    assert!(matches!(provision(&target, &fixture.target, &manifest, &target, &fixture.target), Err(StagingError::Root(RootError::Overlap))));
+    grant_everyone(&fixture.stage);
+    assert!(matches!(provision(&parent, &fixture.stage, &manifest, &target, &fixture.target), Err(StagingError::Permissions(ProviderError::Unauthorized))));
+    assert!(fixture.empty_stage());
+}
+
+#[test]
+fn session_handle_handoff_detects_broadened_dacl_and_exclusive_conflict() {
+    use storirelay_core::private_staging::provision;
+    let fixture = Fixture::new();
+    let source = fixture.root.join("source");
+    fs::create_dir(&source).unwrap();
+    let manifest = manifest_for(&source);
+    let session = provision(&parent_for(&fixture.stage), &fixture.stage, &manifest, &parent_for(&fixture.target), &fixture.target).unwrap();
+    let name = session.path().file_name().unwrap().to_str().unwrap();
+    assert!(storirelay_windows_fs::create_private_directory(&open_directory(&fixture.stage), name).is_err());
+    assert!(session.try_clone_handle().is_ok());
+    grant_everyone(session.path());
+    assert!(session.try_clone_handle().is_err());
+    assert!(session.path().is_dir());
 }

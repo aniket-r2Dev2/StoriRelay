@@ -74,6 +74,7 @@ pub fn provision(
         .map_err(StagingError::Root)?;
     validate_disjoint(&[&source.root, &parent_witness, &target_witness])
         .map_err(StagingError::Root)?;
+    #[cfg(windows)]
     private_directory(&parent_handle).map_err(StagingError::Permissions)?;
     #[cfg(target_os = "macos")]
     let private = private_directory(&parent_handle).map_err(StagingError::Permissions)?;
