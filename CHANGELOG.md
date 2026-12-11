@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Bind recursive local manifests to pinned source roots and reject mismatched or overlapping root witnesses before mutation.
 - Internal recursive copy execution into a fresh exclusive destination subtree with source preflight and prefix reports.
 - Native exclusive child-directory creation with authorized handles and conservative failure reporting.
 - Bounded recursive read-only migration manifests with empty directory preservation and malformed-tree rejection.

@@ -27,7 +27,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] Read-only recursive migration manifest from paginated discovery, preserving empty directories and bounding entries, pages, paths and bytes; reject duplicate identities, cursor cycles and conservative name collisions.
 - [x] Exclusive native child-directory creation over authorized handles, preserving existing entries and reporting ambiguous outcomes; trusted local namespaces only.
 - [x] Internal recursive execution into a fresh exclusive destination subtree, source-size preflight, bounded ancestor handles, verified batch transfers and prefix reports.
-- [ ] Full destination/source identity and overlap validation, Unicode normalization, post-publication verification; review Unix mkdir/open races and Windows ACL inheritance.
+- [x] Pinned local manifest root identity and pre-write source/destination/staging handle and canonical ancestor overlap checks for trusted quiescent local namespaces.
+- [ ] Mount alias and concurrent namespace threat review, Unicode normalization, post-publication verification; review Unix mkdir/open races and Windows ACL inheritance.
 - [ ] macOS and Windows private-directory provisioning, ACL validation and crash cleanup; Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP
