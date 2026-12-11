@@ -122,7 +122,7 @@ fn item(source: &[&str], target: &str, bytes: u64) -> CopyItem {
 
 #[test]
 fn preflight_rejects_aliases_collisions_and_budget_overflow() {
-    for target in ["résumé", "FILE~1.TXT", &"a".repeat(256)] {
+    for target in ["ＣＯＮ.txt", "FILE~1.TXT", &"a".repeat(256)] {
         assert_eq!(
             CopyBatch::new(vec![item(&["file"], target, 1)], 1).unwrap_err(),
             PlanError::UnsafeDestinationName { index: 0 }

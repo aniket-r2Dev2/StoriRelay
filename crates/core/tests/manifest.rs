@@ -205,6 +205,14 @@ impl Discovery for Fake {
             "oversized" => (vec![binary("a", "a", 1), binary("b", "b", 1)], None),
             "unsafe" => (vec![binary("a", "../escape", 1)], None),
             "unicode" => (vec![binary("a", "résumé", 1)], None),
+            "unicode-collision" => {
+                if token.is_none() {
+                    (vec![binary("a", "Résumé", 1)], next("1"))
+                } else {
+                    (vec![binary("b", "re\u{301}sume\u{301}", 1)], None)
+                }
+            }
+            "compatibility-unsafe" => (vec![binary("a", "ＣＯＮ.txt", 1)], None),
             "alias" => (vec![binary("a", "FILE~1", 1)], None),
             "unknown" => (vec![entry("a", "a", EntryKind::Binary, None)], None),
             "document" => (vec![entry("a", "a", EntryKind::Document, None)], None),
@@ -243,7 +251,7 @@ fn rejects_malformed_paginated_trees_and_global_identity_cycles() {
 
 #[test]
 fn rejects_unsafe_names_and_nonbinary_objects() {
-    for mode in ["unsafe", "unicode", "alias"] {
+    for mode in ["unsafe", "compatibility-unsafe", "alias"] {
         assert_eq!(
             build_manifest(&fake(mode), &key("root"), limits()),
             Err(ManifestError::UnsafeName)
@@ -335,5 +343,15 @@ fn refuses_foreign_roots_disabled_discovery_and_provider_errors() {
     assert_eq!(
         build_manifest(&fake("failure"), &key("root"), limits()),
         Err(ManifestError::Provider(ProviderError::RateLimited))
+    );
+}
+
+#[test]
+fn preserves_unicode_spelling_and_rejects_cross_page_collision() {
+    let manifest = build_manifest(&fake("unicode"), &key("root"), limits()).unwrap();
+    assert_eq!(manifest.entries()[0].path.as_path(), std::path::Path::new("résumé"));
+    assert_eq!(
+        build_manifest(&fake("unicode-collision"), &key("root"), limits()),
+        Err(ManifestError::NameCollision)
     );
 }
