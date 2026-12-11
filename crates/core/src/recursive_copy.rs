@@ -2,6 +2,7 @@
 //! Caller must authorize roots and exclude hostile namespace mutations.
 
 use crate::directory::{DirectoryError, DirectoryParent};
+use crate::journal::{Journal, JournalError};
 use crate::local_copy::{
     CopyBatch, CopyFailure, CopyItem, LocalDestination, LocalSource, PlanError, execute_batch,
 };
@@ -39,6 +40,7 @@ pub enum TreeFailure {
     Adapter(ProviderError),
     Copy(CopyFailure),
     Plan(PlanError),
+    Journal(JournalError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,8 +171,42 @@ pub fn execute_tree(
     local: &LocalManifest,
     cancel: &AtomicBool,
 ) -> Result<TreeReport, TreeStartError> {
+    execute_tree_inner(source, target, folder, local, cancel, None)
+}
+
+/// Fresh execution only. Caller must hold exclusive job ownership, secure the
+/// private journal and staging storage, and authorize all native handles.
+/// Any interrupted or previously started root is refused, never retried.
+/// A journal failure after mutation may leave an unrecorded root or entry.
+pub fn execute_tree_journaled(
+    source: &LocalSource,
+    target: &TreeTarget<'_>,
+    folder: &DestinationName,
+    local: &LocalManifest,
+    cancel: &AtomicBool,
+    journal: &mut Journal,
+) -> Result<TreeReport, TreeStartError> {
+    execute_tree_inner(source, target, folder, local, cancel, Some(journal))
+}
+
+fn execute_tree_inner(
+    source: &LocalSource,
+    target: &TreeTarget<'_>,
+    folder: &DestinationName,
+    local: &LocalManifest,
+    cancel: &AtomicBool,
+    mut journal: Option<&mut Journal>,
+) -> Result<TreeReport, TreeStartError> {
     check_roots(source, target, local).map_err(TreeStartError::Target)?;
     let manifest = local.manifest();
+    if let Some(journal) = journal.as_deref_mut() {
+        let matches = journal
+            .matches_manifest(manifest, folder)
+            .map_err(|e| TreeStartError::Target(TreeFailure::Journal(e)))?;
+        if !matches {
+            return Err(TreeStartError::Target(TreeFailure::InvalidManifest));
+        }
+    }
     preflight(source, manifest, cancel)?;
     if cancel.load(Ordering::Acquire) {
         return Err(TreeStartError::Target(TreeFailure::Cancelled));
@@ -181,10 +217,20 @@ pub fn execute_tree(
         return Err(TreeStartError::Target(TreeFailure::Cancelled));
     }
     check_roots(source, target, local).map_err(TreeStartError::Target)?;
+    if let Some(journal) = journal.as_deref_mut() {
+        journal
+            .begin_root()
+            .map_err(|e| TreeStartError::Target(TreeFailure::Journal(e)))?;
+    }
     let root = target
         .parent
         .create_child(folder)
         .map_err(|e| TreeStartError::Target(TreeFailure::Directory(e)))?;
+    if let Some(journal) = journal.as_deref_mut() {
+        journal
+            .record_root()
+            .map_err(|e| TreeStartError::Target(TreeFailure::Journal(e)))?;
+    }
     let mut stack = vec![(PathBuf::new(), root, 0usize)];
     let mut report = TreeReport {
         completed: Vec::with_capacity(manifest.entries().len()),
@@ -208,6 +254,9 @@ pub fn execute_tree(
                 .and_then(|v| v.to_str())
                 .ok_or(TreeFailure::InvalidManifest)?;
             let name = DestinationName::new(name).map_err(|_| TreeFailure::InvalidManifest)?;
+            if let Some(journal) = journal.as_deref_mut() {
+                journal.begin(index).map_err(TreeFailure::Journal)?;
+            }
             match entry.kind {
                 ManifestKind::Directory => {
                     let child = parent.create_child(&name).map_err(TreeFailure::Directory)?;
@@ -242,6 +291,19 @@ pub fn execute_tree(
         })();
         match result {
             Ok(completion) => {
+                if let Some(journal) = journal.as_deref_mut() {
+                    let recorded = match &completion {
+                        Completion::Directory => journal.record_directory(index),
+                        Completion::File(receipt) => journal.record_verified(index, receipt),
+                    };
+                    if let Err(error) = recorded {
+                        report.stopped = Some(TreeStop {
+                            index,
+                            failure: TreeFailure::Journal(error),
+                        });
+                        break;
+                    }
+                }
                 if let Completion::File(receipt) = completion {
                     report.completed_bytes += receipt.transfer().bytes;
                 }

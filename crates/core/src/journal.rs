@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const APPLICATION_ID: i32 = 0x5354524c;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalError {
@@ -42,6 +42,15 @@ pub enum CheckpointState {
     NeedsReconciliation,
 }
 
+/// Durable intent for exclusive creation of the top-level destination folder.
+/// Started is uncertain after interruption; it never authorizes a retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootCheckpoint {
+    Pending,
+    Started,
+    Created,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Checkpoint {
     pub index: usize,
@@ -60,7 +69,8 @@ CREATE TABLE job (
     source_provider TEXT NOT NULL,
     source_root TEXT NOT NULL,
     destination_folder TEXT NOT NULL,
-    entry_count INTEGER NOT NULL CHECK(entry_count BETWEEN 0 AND 10000)
+    entry_count INTEGER NOT NULL CHECK(entry_count BETWEEN 0 AND 10000),
+    root_state INTEGER NOT NULL DEFAULT 0 CHECK(root_state BETWEEN 0 AND 2)
 ) STRICT;
 CREATE TABLE entry (
     ordinal INTEGER PRIMARY KEY CHECK(ordinal BETWEEN 0 AND 9999),
@@ -138,7 +148,7 @@ impl Journal {
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.execute(
-            "INSERT INTO job VALUES (1,?1,?2,?3,?4)",
+            "INSERT INTO job(id,source_provider,source_root,destination_folder,entry_count) VALUES (1,?1,?2,?3,?4)",
             params![
                 manifest.root().provider.0.as_str(),
                 manifest.root().object.as_str(),
@@ -179,6 +189,7 @@ impl Journal {
         }
         configure(&db)?;
         let journal = Self { db };
+        journal.root_checkpoint()?;
         journal.checkpoints()?;
         Ok(journal)
     }
@@ -287,6 +298,46 @@ impl Journal {
         Ok(result)
     }
 
+    /// Read root intent and reject impossible entry progress before creation.
+    pub fn root_checkpoint(&self) -> Result<RootCheckpoint, JournalError> {
+        let (state, progressed): (i64, bool) = self.db.query_row(
+            "SELECT root_state, EXISTS(SELECT 1 FROM entry WHERE state<>0) FROM job WHERE id=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        match (state, progressed) {
+            (0, false) => Ok(RootCheckpoint::Pending),
+            (1, false) => Ok(RootCheckpoint::Started),
+            (2, _) => Ok(RootCheckpoint::Created),
+            _ => Err(JournalError::InvalidRecord),
+        }
+    }
+
+    /// Commit root creation intent before attempting exclusive mkdir.
+    pub fn begin_root(&mut self) -> Result<(), JournalError> {
+        self.transition_root(0, 1)
+    }
+
+    /// Call only after successful exclusive creation of the intended root.
+    pub fn record_root(&mut self) -> Result<(), JournalError> {
+        self.transition_root(1, 2)
+    }
+
+    fn transition_root(&mut self, from: i64, to: i64) -> Result<(), JournalError> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = tx.execute(
+            "UPDATE job SET root_state=?2 WHERE id=1 AND root_state=?1 AND NOT EXISTS (SELECT 1 FROM entry WHERE state<>0)",
+            params![from, to],
+        )?;
+        if changed != 1 {
+            return Err(JournalError::InvalidTransition);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Persist intent before an external mutation. Sequential prefix only.
     /// A second writer cannot begin the same or a later entry.
     pub fn begin(&mut self, index: usize) -> Result<(), JournalError> {
@@ -294,7 +345,7 @@ impl Journal {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = tx.execute("UPDATE entry SET state=1 WHERE ordinal=?1 AND state=0 AND NOT EXISTS (SELECT 1 FROM entry WHERE ordinal<?1 AND state NOT IN (2,3))", [index])?;
+        let changed = tx.execute("UPDATE entry SET state=1 WHERE ordinal=?1 AND state=0 AND EXISTS (SELECT 1 FROM job WHERE id=1 AND root_state=2) AND NOT EXISTS (SELECT 1 FROM entry WHERE ordinal<?1 AND state NOT IN (2,3))", [index])?;
         if changed != 1 {
             return Err(JournalError::InvalidTransition);
         }
@@ -453,6 +504,39 @@ mod tests {
     }
 
     #[test]
+    fn root_intent_is_exclusive_and_survives_reopen() {
+        let fixture = Fixture::new();
+        let mut first =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        let mut second = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(first.root_checkpoint().unwrap(), RootCheckpoint::Pending);
+        assert_eq!(first.begin(0), Err(JournalError::InvalidTransition));
+        assert_eq!(first.record_root(), Err(JournalError::InvalidTransition));
+        first.begin_root().unwrap();
+        assert_eq!(second.begin_root(), Err(JournalError::InvalidTransition));
+        assert_eq!(second.begin(0), Err(JournalError::InvalidTransition));
+        drop(first);
+        drop(second);
+        let journal = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(journal.root_checkpoint().unwrap(), RootCheckpoint::Started);
+    }
+
+    #[test]
+    fn root_completion_allows_entries_but_not_recreation() {
+        let fixture = Fixture::new();
+        let mut journal =
+            Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        journal.begin_root().unwrap();
+        journal.record_root().unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(journal.root_checkpoint().unwrap(), RootCheckpoint::Created);
+        assert_eq!(journal.begin_root(), Err(JournalError::InvalidTransition));
+        assert_eq!(journal.record_root(), Err(JournalError::InvalidTransition));
+        journal.begin(0).unwrap();
+    }
+
+    #[test]
     fn journal_persists_mapping_and_verified_checkpoints_across_reopen() {
         let fixture = Fixture::new();
         let manifest = fixture.manifest("source");
@@ -465,6 +549,8 @@ mod tests {
                 .iter()
                 .all(|x| x.state == CheckpointState::Pending)
         );
+        journal.begin_root().unwrap();
+        journal.record_root().unwrap();
         journal.begin(0).unwrap();
         journal.record_directory(0).unwrap();
         journal.begin(1).unwrap();
@@ -508,6 +594,8 @@ mod tests {
             journal.record_directory(0),
             Err(JournalError::InvalidTransition)
         );
+        journal.begin_root().unwrap();
+        journal.record_root().unwrap();
         journal.begin(0).unwrap();
         assert_eq!(
             journal.record_receipt(0, &receipt(0)),
@@ -570,6 +658,8 @@ mod tests {
         let mut first =
             Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
         let mut second = Journal::open(&fixture.path()).unwrap();
+        first.begin_root().unwrap();
+        first.record_root().unwrap();
         first.begin(0).unwrap();
         assert_eq!(second.begin(0), Err(JournalError::InvalidTransition));
         assert_eq!(second.begin(1), Err(JournalError::InvalidTransition));
@@ -596,6 +686,8 @@ mod tests {
             journal.checkpoints().unwrap()[0].state,
             CheckpointState::Pending
         );
+        journal.begin_root().unwrap();
+        journal.record_root().unwrap();
         journal.begin(0).unwrap();
         assert_eq!(
             journal.checkpoints().unwrap()[0].state,
@@ -624,8 +716,10 @@ mod tests {
     #[test]
     fn journal_process_exit_preserves_committed_intent_not_uncommitted_completion() {
         let fixture = Fixture::new();
-        let journal =
+        let mut journal =
             Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        journal.begin_root().unwrap();
+        journal.record_root().unwrap();
         drop(journal);
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([

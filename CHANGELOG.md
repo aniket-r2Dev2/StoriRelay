@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fresh journaled recursive execution with durable root creation intent and ordered entry checkpoints; refuse interrupted roots rather than retrying.
 - Persistent versioned SQLite migration journal with transactional manifest and entry checkpoints, published checksum records and conservative interrupted-job states.
 - Cooperative native staging-session leases and bounded read-only recovery inventory on macOS and Windows.
 - Windows private staging sessions with explicit protected user-only DACLs and native descriptor validation.
