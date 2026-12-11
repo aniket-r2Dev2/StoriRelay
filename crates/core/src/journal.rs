@@ -268,3 +268,186 @@ impl Journal {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::local_discovery::LocalDiscovery;
+    use crate::manifest::{ManifestLimits, build_manifest};
+    use crate::provider::{OpaqueId, ProviderInstanceId};
+    use std::fs;
+    use std::num::NonZeroUsize;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            loop {
+                let path = std::env::temp_dir().join(format!("storirelay-journal-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("fixture: {e}"),
+                }
+            }
+        }
+
+        fn manifest(&self, instance: &str) -> Manifest {
+            let source = self.0.join("source");
+            if !source.exists() {
+                fs::create_dir(&source).unwrap();
+                fs::create_dir(source.join("a")).unwrap();
+                fs::write(source.join("a/資料.txt"), b"abc").unwrap();
+                fs::write(source.join("z"), b"").unwrap();
+            }
+            let discovery = LocalDiscovery::snapshot(
+                &source,
+                ProviderInstanceId(OpaqueId::new(instance).unwrap()),
+                NonZeroUsize::new(20).unwrap(),
+            ).unwrap();
+            build_manifest(&discovery, discovery.root(), ManifestLimits {
+                entries: 20, pages: 20, page_size: NonZeroUsize::new(2).unwrap(), bytes: 1000,
+            }).unwrap()
+        }
+
+        fn path(&self) -> PathBuf { self.0.join("job.sqlite") }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    fn folder() -> DestinationName { DestinationName::new("migration").unwrap() }
+
+    fn receipt(bytes: u64) -> TransferReceipt {
+        TransferReceipt {
+            bytes, expected_size_matched: true,
+            sha256: Sha256Digest::from_bytes([17; 32]), expected_checksum_matched: false,
+            evidence: CommitEvidence::LocalOnly,
+        }
+    }
+
+    #[test]
+    fn journal_persists_mapping_and_verified_checkpoints_across_reopen() {
+        let fixture = Fixture::new();
+        let manifest = fixture.manifest("source");
+        let mut journal = Journal::create(&fixture.path(), &manifest, &folder()).unwrap();
+        assert!(journal.matches_manifest(&manifest, &folder()).unwrap());
+        assert!(journal.checkpoints().unwrap().iter().all(|x| x.state == CheckpointState::Pending));
+        journal.begin(0).unwrap();
+        journal.record_directory(0).unwrap();
+        journal.begin(1).unwrap();
+        journal.record_receipt(1, &receipt(3)).unwrap();
+        journal.begin(2).unwrap();
+        drop(journal);
+        let mut journal = Journal::open(&fixture.path()).unwrap();
+        let rows = journal.checkpoints().unwrap();
+        assert_eq!(rows[0].state, CheckpointState::DirectoryRecorded);
+        assert_eq!(rows[1].state, CheckpointState::LocalVerified);
+        assert_eq!(rows[1].checksum, Some(receipt(3).sha256));
+        assert_eq!(rows[2].state, CheckpointState::Started);
+        assert_eq!(journal.begin(2), Err(JournalError::InvalidTransition));
+        journal.require_reconciliation(2).unwrap();
+        drop(journal);
+        let journal = Journal::open(&fixture.path()).unwrap();
+        assert_eq!(journal.checkpoints().unwrap()[2].state, CheckpointState::NeedsReconciliation);
+        assert!(journal.matches_manifest(&manifest, &folder()).unwrap());
+        assert!(!journal.matches_manifest(&manifest, &DestinationName::new("other").unwrap()).unwrap());
+        assert!(!journal.matches_manifest(&fixture.manifest("different"), &folder()).unwrap());
+    }
+
+    #[test]
+    fn journal_rejects_out_of_order_and_wrong_kind_or_size_receipts() {
+        let fixture = Fixture::new();
+        let mut journal = Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        assert_eq!(journal.begin(1), Err(JournalError::InvalidTransition));
+        assert_eq!(journal.record_directory(0), Err(JournalError::InvalidTransition));
+        journal.begin(0).unwrap();
+        assert_eq!(journal.record_receipt(0, &receipt(0)), Err(JournalError::InvalidTransition));
+        journal.record_directory(0).unwrap();
+        journal.begin(1).unwrap();
+        assert_eq!(journal.record_receipt(1, &receipt(4)), Err(JournalError::InvalidTransition));
+        assert_eq!(journal.record_directory(1), Err(JournalError::InvalidTransition));
+        let mut remote = receipt(3);
+        remote.evidence = CommitEvidence::RemoteConfirmed;
+        assert_eq!(journal.record_receipt(1, &remote), Err(JournalError::ReceiptMismatch));
+        assert_eq!(journal.begin(2), Err(JournalError::InvalidTransition));
+        journal.require_reconciliation(1).unwrap();
+        assert_eq!(journal.record_receipt(1, &receipt(3)), Err(JournalError::InvalidTransition));
+        assert_eq!(journal.begin(1), Err(JournalError::InvalidTransition));
+        assert_eq!(journal.begin(2), Err(JournalError::InvalidTransition));
+    }
+
+    #[test]
+    fn journal_refuses_missing_existing_and_incompatible_database() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        assert!(Journal::open(&path).is_err());
+        assert!(!path.exists());
+        fs::write(&path, b"existing").unwrap();
+        assert!(matches!(Journal::create(&path, &fixture.manifest("source"), &folder()), Err(JournalError::Io)));
+        assert_eq!(fs::read(&path).unwrap(), b"existing");
+        fs::remove_file(&path).unwrap();
+        let db = Connection::open(&path).unwrap();
+        db.pragma_update(None, "application_id", APPLICATION_ID).unwrap();
+        db.pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
+        drop(db);
+        assert!(matches!(Journal::open(&path), Err(JournalError::UnsupportedSchema)));
+    }
+
+    #[test]
+    fn journal_second_connection_cannot_claim_started_entry() {
+        let fixture = Fixture::new();
+        let mut first = Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        let mut second = Journal::open(&fixture.path()).unwrap();
+        first.begin(0).unwrap();
+        assert_eq!(second.begin(0), Err(JournalError::InvalidTransition));
+        assert_eq!(second.begin(1), Err(JournalError::InvalidTransition));
+        assert_eq!(second.checkpoints().unwrap()[0].state, CheckpointState::Started);
+    }
+
+    #[test]
+    fn journal_rolled_back_transaction_does_not_advance_checkpoint() {
+        let fixture = Fixture::new();
+        let mut journal = Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        {
+            let tx = journal.db.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+            tx.execute("UPDATE entry SET state=1 WHERE ordinal=0", []).unwrap();
+        }
+        assert_eq!(journal.checkpoints().unwrap()[0].state, CheckpointState::Pending);
+        journal.begin(0).unwrap();
+        assert_eq!(journal.checkpoints().unwrap()[0].state, CheckpointState::Started);
+    }
+
+    #[test]
+    #[ignore = "only invoked as a subprocess by the crash recovery test"]
+    fn journal_crash_worker() {
+        let path = PathBuf::from(std::env::var_os("STORIRELAY_TEST_CRASH_DB").expect("test fixture database"));
+        let mut journal = Journal::open(&path).unwrap();
+        journal.begin(0).unwrap();
+        let tx = journal.db.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+        tx.execute("UPDATE entry SET state=2 WHERE ordinal=0", []).unwrap();
+        // Terminate without dropping the transaction or connection.
+        std::process::exit(77);
+    }
+
+    #[test]
+    fn journal_process_exit_preserves_committed_intent_not_uncommitted_completion() {
+        let fixture = Fixture::new();
+        let journal = Journal::create(&fixture.path(), &fixture.manifest("source"), &folder()).unwrap();
+        drop(journal);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "journal::tests::journal_crash_worker", "--ignored"])
+            .env("STORIRELAY_TEST_CRASH_DB", fixture.path())
+            .output().unwrap();
+        assert_eq!(output.status.code(), Some(77));
+        let journal = Journal::open(&fixture.path()).unwrap();
+        let rows = journal.checkpoints().unwrap();
+        assert_eq!(rows[0].state, CheckpointState::Started);
+        assert_eq!(rows[1].state, CheckpointState::Pending);
+    }
+}

@@ -461,3 +461,30 @@ fn readback_uses_pinned_destination_and_refuses_link_substitution() {
     assert_eq!(fs::read(fixture.target("copy")).unwrap(), b"xyz");
     assert!(moved.join("copy").is_symlink());
 }
+
+#[test]
+fn journal_records_actual_published_readback_receipt() {
+    use std::num::NonZeroUsize;
+    use storirelay_core::journal::{CheckpointState, Journal};
+    use storirelay_core::local_discovery::LocalDiscovery;
+    use storirelay_core::manifest::{ManifestLimits, build_manifest};
+    let fixture = Fixture::new();
+    let (source, destination) = fixture.adapters();
+    fixture.source("file", b"abc");
+    let discovery = LocalDiscovery::snapshot(&fixture.0.join("source"), key("source").provider, NonZeroUsize::new(5).unwrap()).unwrap();
+    let manifest = build_manifest(&discovery, discovery.root(), ManifestLimits {
+        entries: 5, pages: 5, page_size: NonZeroUsize::new(5).unwrap(), bytes: 3,
+    }).unwrap();
+    let path = fixture.0.join("job.sqlite");
+    let mut journal = Journal::create(&path, &manifest, &DestinationName::new("target").unwrap()).unwrap();
+    journal.begin(0).unwrap();
+    let batch = CopyBatch::new(vec![item(&["file"], "file", 3)], 3).unwrap();
+    let report = execute_batch(&source, &destination, &key("a"), &batch, &AtomicBool::new(false));
+    assert_eq!(report.stopped, None);
+    journal.record_verified(0, &report.completed[0]).unwrap();
+    drop(journal);
+    let rows = Journal::open(&path).unwrap().checkpoints().unwrap();
+    assert_eq!(rows[0].state, CheckpointState::LocalVerified);
+    assert_eq!(rows[0].checksum, Some(report.completed[0].transfer().sha256));
+    assert_eq!(fs::read(fixture.target("file")).unwrap(), b"abc");
+}

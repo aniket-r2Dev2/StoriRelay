@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Persistent versioned SQLite migration journal with transactional manifest and entry checkpoints, published checksum records and conservative interrupted-job states.
 - Cooperative native staging-session leases and bounded read-only recovery inventory on macOS and Windows.
 - Windows private staging sessions with explicit protected user-only DACLs and native descriptor validation.
 - Provision fresh isolated macOS staging sessions and enforce native extended ACL absence on private directories and stage files.

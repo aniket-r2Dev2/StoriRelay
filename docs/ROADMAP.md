@@ -34,7 +34,8 @@ Versions are sequencing, not dates. Every milestone needs tests and review; unch
 - [x] macOS fresh private staging session provisioning from an authorized non-synced parent, disjoint root and same-volume checks, native extended ACL rejection on directories and stages.
 - [x] Windows exclusive staging session provisioning and explicit protected process-user DACLs on session directories and stages; descriptor validation before use and publication.
 - [x] Cooperative native session leases and bounded read-only abandoned staging inventory on macOS and Windows; classify busy, unlocked candidate and unclassified sessions without deleting or resuming.
-- [ ] Durable SQLite migration journal, receipt-to-stage reconciliation, crash cleanup and Windows namespace durability review.
+- [x] Versioned per-job SQLite journal with atomic manifest registration, sequential transactional entry intent and completion, published checksum receipts and interrupted-process rollback tests.
+- [ ] Integrate journal checkpoints into recursive execution including top-level creation, durable authorized root and stage mapping, session ownership, receipt-to-stage reconciliation, crash cleanup and Windows namespace durability review.
 
 ## 0.3 Google Drive to iCloud MVP
 - [ ] BYO OAuth desktop client, PKCE, Keychain, revocation and scoped access.
